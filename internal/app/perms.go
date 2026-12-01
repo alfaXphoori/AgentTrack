@@ -28,6 +28,12 @@ func tightenAppDirPerms(dir string) {
 		return
 	}
 	tightenOnce.Do(func() {
+		// The data directory itself may be a symlink (e.g. to a synced
+		// folder); tighten the directory it points to. Symlinks inside it
+		// are still not followed.
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
 		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil // best effort: skip what cannot be read

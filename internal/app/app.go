@@ -180,6 +180,9 @@ func defaultConfig() Config {
 
 func getAppDir() string {
 	if envDir := os.Getenv("ATRACK_HOME"); envDir != "" {
+		// Create the override like ~/.atrack; otherwise every log write
+		// fails until the user creates it by hand.
+		_ = os.MkdirAll(envDir, privateDirPerm)
 		tightenAppDirPerms(envDir)
 		return envDir
 	}

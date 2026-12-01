@@ -78,3 +78,49 @@ func TestXMLEscape(t *testing.T) {
 		t.Fatalf("xmlEscape = %q", got)
 	}
 }
+
+// A data directory that is itself a symlink is tightened at its target.
+func TestTightenFollowsSymlinkedDataDir(t *testing.T) {
+	requireUnix(t)
+	root := t.TempDir()
+	real := filepath.Join(root, "synced")
+	if err := os.MkdirAll(real, 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(real, 0755)
+	logFile := filepath.Join(real, "atrack_logs.jsonl")
+	if err := os.WriteFile(logFile, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, ".atrack")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+
+	tightenOnce = sync.Once{}
+	tightenAppDirPerms(link)
+
+	if got := mode(t, real); got != 0700 {
+		t.Errorf("symlinked data dir mode %o, want 700", got)
+	}
+	if got := mode(t, logFile); got != 0600 {
+		t.Errorf("log file mode %o, want 600", got)
+	}
+}
+
+// A configured ATRACK_HOME that does not exist yet is created privately.
+func TestAtrackHomeIsCreated(t *testing.T) {
+	requireUnix(t)
+	dir := filepath.Join(t.TempDir(), "nested", "atrack-home")
+	t.Setenv("ATRACK_HOME", dir)
+	tightenOnce = sync.Once{}
+	if got := getAppDir(); got != dir {
+		t.Fatalf("getAppDir = %q", got)
+	}
+	if got := mode(t, dir); got != 0700 {
+		t.Fatalf("created ATRACK_HOME mode %o, want 700", got)
+	}
+	if err := appendLogToFile(filepath.Join(dir, "atrack_logs.jsonl"), LogEntry{Message: "hi"}); err != nil {
+		t.Fatalf("log write into new ATRACK_HOME failed: %v", err)
+	}
+}
