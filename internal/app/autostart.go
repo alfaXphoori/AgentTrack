@@ -1,6 +1,7 @@
 package app
 
 import (
+	"go/build"
 	"fmt"
 	"os"
 	"os/exec"
@@ -229,10 +230,11 @@ func uninstallAutoStartService() error {
 }
 
 func serviceExecutablePath() (string, error) {
-	// 1. Prefer GOPATH/bin — the canonical location after `go install`
-	if out, err := exec.Command("go", "env", "GOPATH").Output(); err == nil {
-		gopath := strings.TrimSpace(string(out))
-		candidate := filepath.Join(gopath, "bin", "atrack")
+	// 1. Prefer GOPATH/bin — the canonical location after `go install`.
+	// build.Default.GOPATH is $GOPATH or the default ~/go; it avoids running
+	// `go env`, which is slow and starts Go's background telemetry process.
+	if gopath := build.Default.GOPATH; gopath != "" {
+		candidate := filepath.Join(strings.Split(gopath, string(os.PathListSeparator))[0], "bin", "atrack")
 		if runtime.GOOS == "windows" {
 			candidate += ".exe"
 		}
