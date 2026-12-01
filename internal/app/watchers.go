@@ -627,6 +627,7 @@ func PrimeWatchers() {
 			}
 			stateFile := filepath.Join(stateDir, baseName+".logged")
 			os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", pairs)), 0644)
+			markAgyHookBaseline(stateDir, baseName, d.Name())
 		}
 	}
 
@@ -884,6 +885,7 @@ func processGeminiSession(filePath, stateDir string) {
 				// We need to count current pairs first to know what to ignore
 				currentPairs := countGeminiPairs(filePath)
 				os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", currentPairs)), 0644)
+				markAgyHookBaseline(stateDir, baseName, agyBrainSessionID(filePath))
 				return
 			}
 		}
@@ -1081,6 +1083,16 @@ func processGeminiSession(filePath, stateDir string) {
 
 	// atrackBin removed
 
+	// Antigravity's transcript carries no billed usage; recover it from the
+	// statusLine hook capture (no-op when no capture is present). Only usage
+	// added since the last logged turn is attributed, and all of it goes to
+	// the newest turn of this pass, so per-session sums match the hook total.
+	var hookDelta AntigravityHookUsage
+	haveHookDelta := false
+	if len(pairs) > loggedPairs {
+		hookDelta, haveHookDelta = takeAgyHookDelta(stateDir, baseName, agyBrainSessionID(filePath), loggedPairs)
+	}
+
 	for idx := loggedPairs; idx < len(pairs); idx++ {
 		p := pairs[idx]
 		dur := fmt.Sprintf("%.2f", p.Duration)
@@ -1124,17 +1136,19 @@ func processGeminiSession(filePath, stateDir string) {
 			Tags:        []string{"gemini-cli"},
 		}
 
-		// Antigravity's transcript carries no billed usage; recover the real
-		// per-request input/output/cache from the statusLine hook capture if it
-		// was logged for this session. The hook's session_id equals the brain
-		// session directory name. No-op when no capture is present.
-		brainUUID := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(filePath))))
-		if hu, ok := LookupAntigravityHookUsage(brainUUID); ok {
-			entry.TokensIn = hu.InputTokens
-			entry.TokensOut = hu.OutputTokens
-			entry.CacheTokens = hu.CacheReadTokens
+		if haveHookDelta {
+			if idx == len(pairs)-1 {
+				entry.TokensIn = hookDelta.InputTokens
+				entry.TokensOut = hookDelta.OutputTokens
+				entry.CacheTokens = hookDelta.CacheReadTokens
+				entry.Tags = append(entry.Tags, "billed:statusline-hook")
+			} else {
+				// Billed usage for this turn is included in the newest turn
+				// of the batch; the hook log cannot split it per turn.
+				entry.TokensIn, entry.TokensOut, entry.CacheTokens = 0, 0, 0
+				entry.Tags = append(entry.Tags, "billed:in-later-turn")
+			}
 			entry.IsEstimated = false
-			entry.Tags = append(entry.Tags, "billed:statusline-hook")
 		}
 
 		loadConfig()
@@ -1557,10 +1571,37 @@ func watchClaude() {
 // ---------------------------------------------------------------------------
 
 type codexTurn struct {
-	question     string
-	answer       string
-	model        string
-	outputTokens int
+	question string
+	answer   string
+	model    string
+	usage    codexUsage // billed usage for this turn only
+	hasUsage bool
+}
+
+// codexUsage mirrors Codex's TokenUsage. input includes cached input.
+type codexUsage struct {
+	input, cached, output int
+}
+
+func (u codexUsage) sub(o codexUsage) codexUsage {
+	return codexUsage{u.input - o.input, u.cached - o.cached, u.output - o.output}
+}
+
+// codexTotalUsage reads info.total_token_usage from a token_count payload.
+// Codex keeps that total cumulative for the whole session
+// (total_token_usage += last_token_usage per request), so per-turn usage is
+// the difference between the totals at the end and start of the turn.
+func codexTotalUsage(payload map[string]interface{}) (codexUsage, bool) {
+	info, ok := payload["info"].(map[string]interface{})
+	if !ok {
+		return codexUsage{}, false
+	}
+	t, ok := info["total_token_usage"].(map[string]interface{})
+	if !ok {
+		return codexUsage{}, false
+	}
+	num := func(k string) int { v, _ := t[k].(float64); return int(v) }
+	return codexUsage{input: num("input_tokens"), cached: num("cached_input_tokens"), output: num("output_tokens")}, true
 }
 
 func getCodexLoggedCount(stateDir, sessionID string) int {
@@ -1590,9 +1631,26 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 	var currentQuestion string
 	var currentAnswer []string
 	var currentModel string
-	var currentTokens int
+	var sessionTotal, turnStart codexUsage
 	hasQuestion := false
 	turnFinished := false
+
+	closeTurn := func() {
+		usage := sessionTotal.sub(turnStart)
+		if usage.input < 0 || usage.cached < 0 || usage.output < 0 {
+			usage = codexUsage{}
+		}
+		hasUsage := usage != codexUsage{}
+		if hasQuestion && (turnFinished || (isOld && len(currentAnswer) > 0)) && (len(currentAnswer) > 0 || hasUsage) {
+			turns = append(turns, codexTurn{
+				question: currentQuestion,
+				answer:   strings.Join(currentAnswer, "\n"),
+				model:    currentModel,
+				usage:    usage,
+				hasUsage: hasUsage,
+			})
+		}
+	}
 
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
@@ -1615,18 +1673,11 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 			if payload != nil {
 				payloadType, _ := payload["type"].(string)
 				if payloadType == "user_message" {
-					if hasQuestion && (turnFinished || (isOld && len(currentAnswer) > 0)) && (len(currentAnswer) > 0 || currentTokens > 0) {
-						turns = append(turns, codexTurn{
-							question:     currentQuestion,
-							answer:       strings.Join(currentAnswer, "\n"),
-							model:        currentModel,
-							outputTokens: currentTokens,
-						})
-					}
+					closeTurn()
 					msg, _ := payload["message"].(string)
 					currentQuestion = msg
 					currentAnswer = []string{}
-					currentTokens = 0
+					turnStart = sessionTotal
 					hasQuestion = true
 					turnFinished = false
 				} else if payloadType == "agent_message" {
@@ -1635,12 +1686,8 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 						currentAnswer = append(currentAnswer, msg)
 					}
 				} else if payloadType == "token_count" {
-					if info, ok := payload["info"].(map[string]interface{}); ok {
-						if usage, ok := info["total_token_usage"].(map[string]interface{}); ok {
-							if ot, ok := usage["output_tokens"].(float64); ok {
-								currentTokens = int(ot)
-							}
-						}
+					if total, ok := codexTotalUsage(payload); ok {
+						sessionTotal = total
 					}
 				} else if payloadType == "task_complete" {
 					turnFinished = true
@@ -1649,14 +1696,7 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 		}
 	}
 
-	if hasQuestion && (turnFinished || (isOld && len(currentAnswer) > 0)) && (len(currentAnswer) > 0 || currentTokens > 0) {
-		turns = append(turns, codexTurn{
-			question:     currentQuestion,
-			answer:       strings.Join(currentAnswer, "\n"),
-			model:        currentModel,
-			outputTokens: currentTokens,
-		})
-	}
+	closeTurn()
 
 	return turns, scanner.Err()
 }
@@ -1705,19 +1745,24 @@ func processCodexFile(filePath, sessionID, stateDir string) {
 			summary = summary[:100]
 		}
 
-		tIn := estimateTokens(turn.question)
-
 		entry := LogEntry{
-			Category:    "AutoLog",
-			Question:    turn.question,
-			Answer:      summary,
-			Model:       model,
-			TokensIn:    tIn,
-			TokensOut:   turn.outputTokens,
-			IsEstimated: false,
-			SessionID:   sessionID,
-			Status:      "success",
-			Tags:        []string{"codex-cli"},
+			Category:  "AutoLog",
+			Question:  turn.question,
+			Answer:    summary,
+			Model:     model,
+			SessionID: sessionID,
+			Status:    "success",
+			Tags:      []string{"codex-cli"},
+		}
+		if turn.hasUsage {
+			// Billed usage for this turn; cached input is reported separately
+			// so TokensIn is the uncached part (as for Claude/Antigravity).
+			entry.TokensIn = turn.usage.input - turn.usage.cached
+			entry.CacheTokens = turn.usage.cached
+			entry.TokensOut = turn.usage.output
+		} else {
+			entry.TokensIn = estimateTokens(turn.question)
+			entry.IsEstimated = true
 		}
 
 		loadConfig()

@@ -1,46 +1,160 @@
 package app
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
-// Exercises the statusLine-hook billed-token reader against a real capture log
-// if one is present; skips cleanly otherwise so it is safe in CI.
-func TestAntigravityHookUsage(t *testing.T) {
-	path := AntigravityHookLogPath()
-	if _, err := os.Stat(path); err != nil {
-		t.Skipf("no hook capture log at %s; skipping", path)
-	}
-	m := parseAntigravityHookLog(path)
-	if len(m) == 0 {
-		t.Skip("hook log present but no sessions with current_usage")
-	}
+// hookLine is one statusLine capture record as agy feeds the hook.
+func hookLine(session string, in, out, cacheCreate, cacheRead int) string {
+	return fmt.Sprintf(`{"session_id":%q,"context_window":{"current_usage":{"input_tokens":%d,"output_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d}}}`,
+		session, in, out, cacheCreate, cacheRead)
+}
 
-	var sid string
-	var want AntigravityHookUsage
-	for k, v := range m {
-		if v.InputTokens > 0 || v.OutputTokens > 0 {
-			sid, want = k, v
-			break
-		}
+// writeHookLog writes lines to the capture log and bumps its mtime so the
+// lookup cache cannot serve a stale parse.
+func writeHookLog(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if sid == "" {
-		t.Fatal("no session with non-zero billed tokens found")
-	}
-	t.Logf("parsed %d sessions; sample %s — input=%d output=%d cache=%d",
-		len(m), sid[:8], want.InputTokens, want.OutputTokens, want.CacheReadTokens)
+	next := time.Now().Add(time.Duration(len(lines)) * time.Second)
+	_ = os.Chtimes(path, next, next)
+}
 
-	// The cached Lookup path must agree with a direct parse.
-	got, ok := LookupAntigravityHookUsage(sid)
-	if !ok {
-		t.Fatalf("LookupAntigravityHookUsage(%s) returned ok=false", sid[:8])
+func TestParseAntigravityHookLogSumsDistinctCalls(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "capture.jsonl")
+	writeHookLog(t, log,
+		hookLine("s1", 100, 10, 5, 50),
+		hookLine("s1", 100, 10, 5, 50), // same call repeated by a status refresh
+		hookLine("s1", 200, 20, 0, 80),
+		"not json",
+		`{"session_id":"s1"}`, // no usage
+		hookLine("s2", 7, 3, 0, 0),
+	)
+	t.Setenv("ATRACK_AGY_HOOK_LOG", log)
+
+	got, ok := LookupAntigravityHookUsage("s1")
+	want := AntigravityHookUsage{InputTokens: 300, OutputTokens: 30, CacheReadTokens: 135}
+	if !ok || got != want {
+		t.Fatalf("s1 = %+v (ok=%v), want %+v", got, ok, want)
 	}
-	if got != want {
-		t.Fatalf("Lookup mismatch: got %+v, want %+v", got, want)
-	}
-	// Empty session id must never match.
 	if _, ok := LookupAntigravityHookUsage(""); ok {
 		t.Fatal("empty session id should not match")
+	}
+	if _, ok := LookupAntigravityHookUsage("missing"); ok {
+		t.Fatal("unknown session should not match")
+	}
+}
+
+func TestTakeAgyHookDeltaAttributesOnlyGrowth(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "capture.jsonl")
+	state := filepath.Join(dir, "state")
+	if err := os.MkdirAll(state, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ATRACK_AGY_HOOK_LOG", log)
+
+	// New session, nothing logged yet: the whole total is new.
+	writeHookLog(t, log, hookLine("s", 100, 10, 0, 0))
+	d, ok := takeAgyHookDelta(state, "k", "s", 0)
+	if !ok || d != (AntigravityHookUsage{InputTokens: 100, OutputTokens: 10}) {
+		t.Fatalf("first delta = %+v (ok=%v)", d, ok)
+	}
+
+	// No growth: nothing to attribute.
+	if d, ok := takeAgyHookDelta(state, "k", "s", 1); ok {
+		t.Fatalf("expected no delta, got %+v", d)
+	}
+
+	// Another call: only the growth is returned.
+	writeHookLog(t, log, hookLine("s", 100, 10, 0, 0), hookLine("s", 40, 4, 0, 9))
+	d, ok = takeAgyHookDelta(state, "k", "s", 1)
+	if !ok || d != (AntigravityHookUsage{InputTokens: 40, OutputTokens: 4, CacheReadTokens: 9}) {
+		t.Fatalf("second delta = %+v (ok=%v)", d, ok)
+	}
+
+	// Capture log rotated (total shrank): count from zero again.
+	writeHookLog(t, log, hookLine("s", 5, 1, 0, 0))
+	d, ok = takeAgyHookDelta(state, "k", "s", 2)
+	if !ok || d != (AntigravityHookUsage{InputTokens: 5, OutputTokens: 1}) {
+		t.Fatalf("after rotation delta = %+v (ok=%v)", d, ok)
+	}
+}
+
+// Sessions logged by older versions have no baseline. Their past usage was
+// already written, so it must not be attributed to the next turn.
+func TestTakeAgyHookDeltaMigratesLegacySession(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "capture.jsonl")
+	t.Setenv("ATRACK_AGY_HOOK_LOG", log)
+
+	writeHookLog(t, log, hookLine("s", 1000, 100, 0, 0))
+	if d, ok := takeAgyHookDelta(dir, "k", "s", 3); ok {
+		t.Fatalf("legacy session returned %+v; want baseline only", d)
+	}
+	writeHookLog(t, log, hookLine("s", 1000, 100, 0, 0), hookLine("s", 20, 2, 0, 0))
+	d, ok := takeAgyHookDelta(dir, "k", "s", 3)
+	if !ok || d != (AntigravityHookUsage{InputTokens: 20, OutputTokens: 2}) {
+		t.Fatalf("delta after migration = %+v (ok=%v)", d, ok)
+	}
+}
+
+// End to end: the session's logged tokens must sum to the hook total instead
+// of every turn carrying the whole session total.
+func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
+	home := isolateHome(t)
+	loadConfig()
+	log := filepath.Join(home, "capture.jsonl")
+	t.Setenv("ATRACK_AGY_HOOK_LOG", log)
+
+	const uuid = "0f9a2c3e-1111-2222-3333-444455556666"
+	logsDir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", uuid, ".system_generated", "logs")
+	if err := os.MkdirAll(logsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(logsDir, "transcript.jsonl")
+	state := filepath.Join(home, "state")
+	if err := os.MkdirAll(state, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	turn := func(q, a string) string {
+		return fmt.Sprintf(`{"source":"USER_EXPLICIT","content":%q}`+"\n"+`{"source":"MODEL","content":%q}`+"\n", q, a)
+	}
+
+	// Pass 1: two turns appear at once, hook total 300/30.
+	if err := os.WriteFile(transcript, []byte(turn("q1", "a1")+turn("q2", "a2")), 0644); err != nil {
+		t.Fatal(err)
+	}
+	writeHookLog(t, log, hookLine(uuid, 100, 10, 0, 0), hookLine(uuid, 200, 20, 0, 0))
+	processGeminiSession(transcript, state)
+
+	// Pass 2: one more turn, hook grows by 50/5.
+	f, _ := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0644)
+	_, _ = f.WriteString(turn("q3", "a3"))
+	f.Close()
+	writeHookLog(t, log, hookLine(uuid, 100, 10, 0, 0), hookLine(uuid, 200, 20, 0, 0), hookLine(uuid, 50, 5, 0, 0))
+	processGeminiSession(transcript, state)
+
+	logs := getLogsFromAllFiles()
+	if len(logs) != 3 {
+		t.Fatalf("got %d entries, want 3", len(logs))
+	}
+	in, out := 0, 0
+	for _, e := range logs {
+		in += e.TokensIn
+		out += e.TokensOut
+	}
+	if in != 350 || out != 35 {
+		t.Fatalf("summed tokens in=%d out=%d, want 350/35 (hook total); entries: %+v", in, out, logs)
+	}
+	if logs[2].TokensIn != 50 || logs[2].TokensOut != 5 {
+		t.Fatalf("third turn = %d/%d, want 50/5", logs[2].TokensIn, logs[2].TokensOut)
 	}
 }
