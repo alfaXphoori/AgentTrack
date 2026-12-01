@@ -66,14 +66,17 @@ func runDashboard() {
 	infoPages.AddPage("Settings", tabSettings, true, false)
 
 	// Create the tab text
-	tabs := []string{"Overview", "Logs", "Stats", "Trends", "Heatmap", "Cost", "Projects", "Tags", "Search", "Settings"}
+	// Order must match the number-key bindings in the input handler below:
+	// tab i is selected by key (i+1)%10, so the 10th tab uses '0'.
+	tabs := []string{"Overview", "Logs", "Stats", "Trends", "Cost", "Search", "Settings", "Heatmap", "Projects", "Tags"}
 	updateTabBar := func(activeTab string) {
 		tabBar.Clear()
 		for i, tab := range tabs {
+			key := (i + 1) % 10
 			if tab == activeTab {
-				fmt.Fprintf(tabBar, `["%s"][black:green:b] %d. %s [white:-:-][""]  `, tab, i+1, tab)
+				fmt.Fprintf(tabBar, `["%s"][black:green:b] %d. %s [white:-:-][""]  `, tab, key, tab)
 			} else {
-				fmt.Fprintf(tabBar, `["%s"][white:black:-] %d. %s [white:-:-][""]  `, tab, i+1, tab)
+				fmt.Fprintf(tabBar, `["%s"][white:black:-] %d. %s [white:-:-][""]  `, tab, key, tab)
 			}
 		}
 	}
@@ -124,7 +127,7 @@ func runDashboard() {
 	// Footer
 	footer := tview.NewTextView().
 		SetDynamicColors(true).
-		SetText("[yellow]1-7[white] Tabs | [yellow]/[white] Search | [yellow]↑/↓[white] Navigate | [yellow]q[white] Quit")
+		SetText("[yellow]1-9,0[white] Tabs | [yellow]/[white] Search | [yellow]↑/↓[white] Navigate | [yellow]q[white] Quit")
 
 	// Global key handler
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -136,20 +139,12 @@ func runDashboard() {
 			case '/':
 				tabBar.Highlight("Search")
 				return nil
-			case '1':
-				tabBar.Highlight("Overview")
-			case '2':
-				tabBar.Highlight("Logs")
-			case '3':
-				tabBar.Highlight("Stats")
-			case '4':
-				tabBar.Highlight("Trends")
-			case '5':
-				tabBar.Highlight("Cost")
-			case '6':
-				tabBar.Highlight("Search")
-			case '7':
-				tabBar.Highlight("Settings")
+			case '1', '2', '3', '4', '5', '6', '7', '8', '9', '0':
+				idx := int(event.Rune()-'0') - 1
+				if idx < 0 {
+					idx = 9
+				}
+				tabBar.Highlight(tabs[idx])
 			}
 		}
 		return event
