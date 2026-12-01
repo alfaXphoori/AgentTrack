@@ -700,7 +700,7 @@ func createHeatmapTab() (tview.Primitive, func()) {
 			daysToSub -= 7
 		}
 		endOfWeek := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -daysToSub)
-		
+
 		numWeeks := 20
 		startDay := endOfWeek.AddDate(0, 0, -(numWeeks*7 - 1)) // 20 weeks ago, Sunday
 
@@ -730,21 +730,33 @@ func createHeatmapTab() (tview.Primitive, func()) {
 				return "[#303030]"
 			}
 			if metric == "Tokens" {
-				if val <= 5000 { return "[#0e4429]" }
-				if val <= 20000 { return "[#006d32]" }
-				if val <= 50000 { return "[#26a641]" }
+				if val <= 5000 {
+					return "[#0e4429]"
+				}
+				if val <= 20000 {
+					return "[#006d32]"
+				}
+				if val <= 50000 {
+					return "[#26a641]"
+				}
 				return "[#39d353]"
 			} else {
-				if val <= 2 { return "[#0e4429]" }
-				if val <= 5 { return "[#006d32]" }
-				if val <= 10 { return "[#26a641]" }
+				if val <= 2 {
+					return "[#0e4429]"
+				}
+				if val <= 5 {
+					return "[#006d32]"
+				}
+				if val <= 10 {
+					return "[#26a641]"
+				}
 				return "[#39d353]"
 			}
 		}
 
 		dayNames := []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
 		grid := make([]string, 7)
-		
+
 		for w := 0; w < numWeeks; w++ {
 			for d := 0; d < 7; d++ {
 				currentDay := startDay.AddDate(0, 0, w*7+d)
@@ -763,7 +775,7 @@ func createHeatmapTab() (tview.Primitive, func()) {
 		for i := 0; i < 7; i++ {
 			fmt.Fprintf(heatmapView, "  [white]%s[-]  %s\n", dayNames[i], grid[i])
 		}
-		
+
 		fmt.Fprintln(heatmapView, "")
 		if metric == "Tokens" {
 			fmt.Fprintf(heatmapView, "  [gray]Legend: [#303030]■[-] 0  [#0e4429]■[-] 1-5k  [#006d32]■[-] 5k-20k  [#26a641]■[-] 20k-50k  [#39d353]■[-] 50k+ Tokens\n")
@@ -1332,7 +1344,9 @@ func createTagsTab() (tview.Primitive, func()) {
 			}
 			barLen := int(float64(item.v) / float64(maxVal) * 40.0)
 			bar := strings.Repeat("█", maxVal)
-			if barLen < len(bar) { bar = strings.Repeat("█", barLen) }
+			if barLen < len(bar) {
+				bar = strings.Repeat("█", barLen)
+			}
 			fmt.Fprintf(chartView, " %-15s | [cyan]%s[white] (%d)\n", item.k, bar, item.v)
 		}
 	}

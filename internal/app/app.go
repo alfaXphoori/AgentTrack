@@ -20,6 +20,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/pkoukk/tiktoken-go"
 )
+
 type TokenEstimationConfig struct {
 	Enabled       bool    `json:"enabled"`
 	CharsPerToken float64 `json:"chars_per_token"`
@@ -86,7 +87,7 @@ type LogEntry struct {
 	GitBranch   string   `json:"git_branch,omitempty"` // Current Git branch at time of log
 	GitRoot     string   `json:"git_root,omitempty"`   // Root of the Git repository
 	Tags        []string `json:"tags,omitempty"`
-	Files       []string `json:"files,omitempty"`      // Files modified or mentioned
+	Files       []string `json:"files,omitempty"` // Files modified or mentioned
 
 	// ID is the entry's position across all log files, as used by
 	// `atrack edit/delete <id>`. Set when logs are loaded; never stored.
@@ -1120,7 +1121,7 @@ func renderLogs(logs []LogEntry) {
 		if log.Status != "" && log.Status != "success" {
 			metadata += fmt.Sprintf(ColorRed+" [! %s]"+ColorReset, log.Status)
 		}
-		
+
 		tagsLine := ""
 		if len(log.Tags) > 0 {
 			tagsLine = fmt.Sprintf(ColorYellow+"🏷️  %s"+ColorReset, strings.Join(log.Tags, ", "))
@@ -1143,7 +1144,7 @@ func renderLogs(logs []LogEntry) {
 				fmt.Printf("%-5s | %-5s | %-8s | %s\n", "", "", "", tagsLine)
 			}
 			fmt.Printf("%-5s | %-5s | %-8s | 👤 "+ColorBold+"%s"+ColorReset+"\n", "", "", "", log.Question)
-			
+
 			ans := log.Answer
 			if ans == "" {
 				ans = ColorGray + "(No text response)" + ColorReset
@@ -1486,7 +1487,7 @@ func removeInstallHooks() {
 
 		content := string(data)
 		updated := re.ReplaceAllLiteralString(content, "\n")
-		
+
 		if updated != content {
 			if err := os.WriteFile(profile, []byte(updated), 0644); err != nil {
 				fmt.Printf("Warning: could not update %s: %v\n", profile, err)
@@ -1562,11 +1563,11 @@ func updateApp() {
 	}
 
 	fmt.Println("Attempting to update via 'go install'...")
-	
+
 	cmd := exec.Command("go", "install", "github.com/alfaXphoori/AgentTrack/cmd/atrack@latest")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	
+
 	if err := cmd.Run(); err != nil {
 		fmt.Println("\n❌ Update failed or 'go' is not installed.")
 		fmt.Println("\nPlease update manually based on your installation method:")
@@ -1815,7 +1816,7 @@ func sanitizePTYOutput(raw string) string {
 	cleaned := oscRegex.ReplaceAllString(raw, "")
 	// 2. Remove ANSI escape sequences
 	cleaned = ansiEscapeRegex.ReplaceAllString(cleaned, "")
-	
+
 	// Normalize \r\n to \n so we don't treat the end of a line as an overwrite
 	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
 
