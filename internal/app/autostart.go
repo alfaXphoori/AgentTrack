@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/xml"
 	"fmt"
 	"go/build"
 	"os"
@@ -271,6 +272,12 @@ func installMacAutoStartService() error {
 		return err
 	}
 
+	// Service output can include prompt snippets, so it goes to the private
+	// data directory rather than world-readable /tmp.
+	logDir := getAppDir()
+	stdoutPath := filepath.Join(logDir, "watcher.log")
+	stderrPath := filepath.Join(logDir, "watcher.err")
+
 	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -288,16 +295,20 @@ func installMacAutoStartService() error {
     <key>KeepAlive</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/tmp/agenttrack-watcher.log</string>
+    <string>%s</string>
     <key>StandardErrorPath</key>
-    <string>/tmp/agenttrack-watcher.err</string>
+    <string>%s</string>
 </dict>
 </plist>
-`, autoStartServiceLabel, executable)
+`, xmlEscape(autoStartServiceLabel), xmlEscape(executable), xmlEscape(stdoutPath), xmlEscape(stderrPath))
 
 	if err := os.WriteFile(launchAgentPath, []byte(plist), 0644); err != nil {
 		return err
 	}
+
+	// Remove logs that older versions left in /tmp.
+	_ = os.Remove("/tmp/agenttrack-watcher.log")
+	_ = os.Remove("/tmp/agenttrack-watcher.err")
 
 	_ = exec.Command("launchctl", "bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), autoStartServiceLabel)).Run()
 	if err := exec.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), launchAgentPath).Run(); err != nil {
@@ -433,4 +444,11 @@ func handleAutoStartCommand(args []string) {
 		fmt.Printf("Error: Unknown autostart command: %s\n", args[0])
 		printAutoStartHelp()
 	}
+}
+
+// xmlEscape escapes s for use as plist <string> text.
+func xmlEscape(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
 }

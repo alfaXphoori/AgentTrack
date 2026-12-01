@@ -241,7 +241,7 @@ func watchCopilot() {
 	}
 
 	stateDir := filepath.Join(homeDir, ".atrack", "vscode_copilot_state")
-	os.MkdirAll(stateDir, 0755)
+	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {
 		matches, _ := filepath.Glob(filepath.Join(storagePath, "*", "chatSessions", "*.jsonl"))
@@ -462,7 +462,7 @@ func watchCopilotCLI() {
 	homeDir, _ := os.UserHomeDir()
 	storagePath := filepath.Join(homeDir, ".copilot", "session-state")
 	stateDir := filepath.Join(homeDir, ".atrack", "copilot_cli_state")
-	os.MkdirAll(stateDir, 0755)
+	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {
 		matches, _ := filepath.Glob(filepath.Join(storagePath, "*", "events.jsonl"))
@@ -594,7 +594,7 @@ func PrimeWatchers() {
 
 	// 1. Prime Gemini
 	stateDir := filepath.Join(home, ".atrack", "watch_state")
-	os.MkdirAll(stateDir, 0755)
+	os.MkdirAll(stateDir, privateDirPerm)
 
 	geminiTmp := filepath.Join(home, ".gemini", "tmp")
 	entries, _ := os.ReadDir(geminiTmp)
@@ -647,7 +647,7 @@ func PrimeWatchers() {
 	}
 
 	copilotStateDir := filepath.Join(home, ".atrack", "vscode_copilot_state")
-	os.MkdirAll(copilotStateDir, 0755)
+	os.MkdirAll(copilotStateDir, privateDirPerm)
 
 	matches, _ := filepath.Glob(filepath.Join(storagePath, "*", "chatSessions", "*.jsonl"))
 	for _, f := range matches {
@@ -659,7 +659,7 @@ func PrimeWatchers() {
 
 	// 3. Prime Copilot CLI
 	copilotCLIStateDir := filepath.Join(home, ".atrack", "copilot_cli_state")
-	os.MkdirAll(copilotCLIStateDir, 0755)
+	os.MkdirAll(copilotCLIStateDir, privateDirPerm)
 
 	copilotCLIStorage := filepath.Join(home, ".copilot", "session-state")
 	copilotCLIMatches, _ := filepath.Glob(filepath.Join(copilotCLIStorage, "*", "events.jsonl"))
@@ -678,7 +678,7 @@ func PrimeWatchers() {
 
 	// 4. Prime Claude CLI
 	claudeCLIStateDir := filepath.Join(home, ".atrack", "claude_cli_state")
-	os.MkdirAll(claudeCLIStateDir, 0755)
+	os.MkdirAll(claudeCLIStateDir, privateDirPerm)
 
 	claudeCLIStorage := filepath.Join(home, ".claude", "projects")
 	claudeCLIMatches, _ := filepath.Glob(filepath.Join(claudeCLIStorage, "*", "*.jsonl"))
@@ -697,7 +697,7 @@ func PrimeWatchers() {
 
 	// 5. Prime Codex CLI
 	codexCLIStateDir := filepath.Join(home, ".atrack", "codex_cli_state")
-	os.MkdirAll(codexCLIStateDir, 0755)
+	os.MkdirAll(codexCLIStateDir, privateDirPerm)
 
 	codexCLIStorage := filepath.Join(home, ".codex", "sessions")
 	codexCLIMatches, _ := filepath.Glob(filepath.Join(codexCLIStorage, "*", "*", "*", "rollout-*.jsonl"))
@@ -1182,7 +1182,7 @@ func watchGemini() {
 	geminiTmp := filepath.Join(homeDir, ".gemini", "tmp")
 	geminiBrain := filepath.Join(homeDir, ".gemini", "antigravity-cli", "brain")
 	stateDir := filepath.Join(homeDir, ".atrack", "watch_state")
-	os.MkdirAll(stateDir, 0755)
+	os.MkdirAll(stateDir, privateDirPerm)
 
 	if _, err := os.Stat(geminiTmp); os.IsNotExist(err) {
 		if _, err2 := os.Stat(geminiBrain); os.IsNotExist(err2) {
@@ -1318,7 +1318,7 @@ func watchAider() {
 	fmt.Println("🔍 Starting Aider Watcher (Go Native)...")
 	homeDir, _ := os.UserHomeDir()
 	stateDir := filepath.Join(homeDir, ".atrack", "aider_state")
-	os.MkdirAll(stateDir, 0755)
+	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {
 		// Collect unique workspaces from existing logs
@@ -1554,7 +1554,7 @@ func watchClaude() {
 	homeDir, _ := os.UserHomeDir()
 	storagePath := filepath.Join(homeDir, ".claude", "projects")
 	stateDir := filepath.Join(homeDir, ".atrack", "claude_cli_state")
-	os.MkdirAll(stateDir, 0755)
+	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {
 		matches, _ := filepath.Glob(filepath.Join(storagePath, "*", "*.jsonl"))
@@ -1796,7 +1796,7 @@ func watchCodex() {
 	homeDir, _ := os.UserHomeDir()
 	storagePath := filepath.Join(homeDir, ".codex", "sessions")
 	stateDir := filepath.Join(homeDir, ".atrack", "codex_cli_state")
-	os.MkdirAll(stateDir, 0755)
+	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {
 		matches, _ := filepath.Glob(filepath.Join(storagePath, "*", "*", "*", "rollout-*.jsonl"))

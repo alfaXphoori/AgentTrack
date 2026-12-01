@@ -184,6 +184,10 @@ func defaultConfig() Config {
 
 func getAppDir() string {
 	if envDir := os.Getenv("ATRACK_HOME"); envDir != "" {
+		// Create the override like ~/.atrack; otherwise every log write
+		// fails until the user creates it by hand.
+		_ = os.MkdirAll(envDir, privateDirPerm)
+		tightenAppDirPerms(envDir)
 		return envDir
 	}
 	home, err := os.UserHomeDir()
@@ -192,8 +196,9 @@ func getAppDir() string {
 	}
 	dir := filepath.Join(home, ".atrack")
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		os.MkdirAll(dir, 0755)
+		os.MkdirAll(dir, privateDirPerm)
 	}
+	tightenAppDirPerms(dir)
 	return dir
 }
 
@@ -204,7 +209,7 @@ func loadConfig() {
 	configPath := filepath.Join(appDir, "config.json")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		data, _ := json.MarshalIndent(config, "", "  ")
-		os.WriteFile(configPath, data, 0644)
+		os.WriteFile(configPath, data, privateFilePerm)
 	} else {
 		data, err := os.ReadFile(configPath)
 		if err == nil {
@@ -286,7 +291,7 @@ func appendLogToFile(path string, entry LogEntry) error {
 	}
 	defer fileLock.Unlock()
 
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, privateFilePerm)
 	if err != nil {
 		return err
 	}
@@ -2201,7 +2206,7 @@ func saveConfig() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(configPath(), data, 0644)
+	return os.WriteFile(configPath(), data, privateFilePerm)
 }
 
 func showConfig() {
