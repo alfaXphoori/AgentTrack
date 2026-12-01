@@ -110,6 +110,7 @@ func TestTakeAgyHookDeltaMigratesLegacySession(t *testing.T) {
 func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
 	home := isolateHome(t)
 	loadConfig()
+	startWatcherAnHourAgo(t)
 	log := filepath.Join(home, "capture.jsonl")
 	t.Setenv("ATRACK_AGY_HOOK_LOG", log)
 
@@ -119,9 +120,10 @@ func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcript := filepath.Join(logsDir, "transcript.jsonl")
-	state := filepath.Join(home, "state")
-	if err := os.MkdirAll(state, 0755); err != nil {
-		t.Fatal(err)
+	src := geminiSource()
+	idle := func() {
+		old := time.Now().Add(-time.Minute)
+		os.Chtimes(transcript, old, old)
 	}
 
 	turn := func(q, a string) string {
@@ -133,14 +135,16 @@ func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeHookLog(t, log, hookLine(uuid, 100, 10, 0, 0), hookLine(uuid, 200, 20, 0, 0))
-	processGeminiSession(transcript, state)
+	idle()
+	src.process(transcript)
 
 	// Pass 2: one more turn, hook grows by 50/5.
 	f, _ := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0644)
 	_, _ = f.WriteString(turn("q3", "a3"))
 	f.Close()
 	writeHookLog(t, log, hookLine(uuid, 100, 10, 0, 0), hookLine(uuid, 200, 20, 0, 0), hookLine(uuid, 50, 5, 0, 0))
-	processGeminiSession(transcript, state)
+	idle()
+	src.process(transcript)
 
 	logs := getLogsFromAllFiles()
 	if len(logs) != 3 {
@@ -164,6 +168,7 @@ func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
 func TestProcessGeminiSessionFlagsEstimatedTokens(t *testing.T) {
 	home := isolateHome(t)
 	loadConfig()
+	startWatcherAnHourAgo(t)
 	t.Setenv("ATRACK_AGY_HOOK_LOG", filepath.Join(home, "no-capture.jsonl"))
 
 	dir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", "u-1", ".system_generated", "logs")
@@ -175,14 +180,21 @@ func TestProcessGeminiSessionFlagsEstimatedTokens(t *testing.T) {
 	if err := os.WriteFile(transcript, []byte(data), 0644); err != nil {
 		t.Fatal(err)
 	}
-	state := filepath.Join(home, "state")
-	if err := os.MkdirAll(state, 0755); err != nil {
-		t.Fatal(err)
-	}
-	processGeminiSession(transcript, state)
+	old := time.Now().Add(-time.Minute)
+	os.Chtimes(transcript, old, old)
+	geminiSource().process(transcript)
 
 	logs := getLogsFromAllFiles()
 	if len(logs) != 1 || !logs[0].IsEstimated {
 		t.Fatalf("entries = %+v, want one entry flagged is_estimated", logs)
 	}
+}
+
+// startWatcherAnHourAgo makes files written by a test count as created after
+// the watcher started, even once their mtime is moved into the past.
+func startWatcherAnHourAgo(t *testing.T) {
+	t.Helper()
+	prev := watcherStartTime
+	watcherStartTime = time.Now().Add(-time.Hour)
+	t.Cleanup(func() { watcherStartTime = prev })
 }
