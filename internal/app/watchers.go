@@ -304,16 +304,16 @@ func cleanCopilotCLIAssistantMessage(content string) string {
 
 	// Remove Copilot CLI startup ASCII art block
 	content = copilotStartupRe.ReplaceAllString(content, "")
-	
+
 	// Remove spinner/progress lines
 	content = spinnerDefiniteRe.ReplaceAllString(content, "")
 	content = spinnerCancelRe.ReplaceAllString(content, "")
 	content = spinnerBulletRe.ReplaceAllString(content, "")
-	
+
 	// Collapse excessive blank lines
 	multiBlank := regexp.MustCompile(`\n{3,}`)
 	content = multiBlank.ReplaceAllString(content, "\n\n")
-	
+
 	return strings.TrimSpace(content)
 }
 
@@ -966,7 +966,6 @@ func processGeminiSession(filePath, stateDir string) {
 				text = ""
 			}
 
-
 			if strings.TrimSpace(text) != "" || len(tools) > 0 {
 				if typ == "user" {
 					if strings.Contains(text, "USER_SETTINGS_CHANGE") {
@@ -1012,7 +1011,7 @@ func processGeminiSession(filePath, stateDir string) {
 		if turns[i].Type == "user" {
 			qText := turns[i].Text
 			qTs := turns[i].Ts
-			
+
 			var aText strings.Builder
 			var aTools []string
 			var aTs time.Time
@@ -1041,7 +1040,7 @@ func processGeminiSession(filePath, stateDir string) {
 
 			// Only log if we found at least one Gemini turn
 			if aTs.IsZero() == false || aText.Len() > 0 || len(aTools) > 0 {
-				// Optimization: If this is the very last pair in an active session 
+				// Optimization: If this is the very last pair in an active session
 				// and there's no text answer yet, skip it for now and wait for the AI to finish.
 				if j == len(turns) && aText.Len() == 0 {
 					if info, err := os.Stat(filePath); err == nil {
@@ -1220,7 +1219,7 @@ func watchGemini() {
 		for _, s := range allSessions {
 			processGeminiSession(s, stateDir)
 		}
-		
+
 		time.Sleep(2 * time.Second)
 	}
 }
@@ -1236,7 +1235,7 @@ func countAiderPairs(filePath string) int {
 
 func processAiderFile(filePath string, stateDir string, workspace string) {
 	stateFile := filepath.Join(stateDir, fmt.Sprintf("%x.logged", filePath))
-	
+
 	loggedPairs := 0
 	if data, err := os.ReadFile(stateFile); err == nil {
 		fmt.Sscanf(string(data), "%d", &loggedPairs)
@@ -1247,10 +1246,10 @@ func processAiderFile(filePath string, stateDir string, workspace string) {
 		return
 	}
 	content := string(data)
-	
+
 	parts := strings.Split(content, "> USER:")
 	var pairs []struct{ Q, A string }
-	
+
 	for i := 1; i < len(parts); i++ {
 		p := parts[i]
 		idx := strings.Index(p, "> ASSISTANT:")
@@ -1259,21 +1258,21 @@ func processAiderFile(filePath string, stateDir string, workspace string) {
 		}
 		q := strings.TrimSpace(p[:idx])
 		a := strings.TrimSpace(p[idx+len("> ASSISTANT:"):])
-		
+
 		// strip out the next chat session if there is one
 		if chatIdx := strings.Index(a, "# aider chat started at"); chatIdx != -1 {
 			a = strings.TrimSpace(a[:chatIdx])
 		}
-		
+
 		pairs = append(pairs, struct{ Q, A string }{Q: q, A: a})
 	}
-	
+
 	for idx := loggedPairs; idx < len(pairs); idx++ {
 		p := pairs[idx]
-		
+
 		ti := estimateTokens(p.Q)
 		to := estimateTokens(p.A)
-		
+
 		summary := strings.TrimSpace(p.A)
 		if lines := strings.Split(summary, "\n"); len(lines) > 0 {
 			summary = strings.TrimSpace(lines[0])
@@ -1281,7 +1280,7 @@ func processAiderFile(filePath string, stateDir string, workspace string) {
 		if len(summary) > 150 {
 			summary = summary[:150]
 		}
-		
+
 		entry := LogEntry{
 			Category:    "AutoLog",
 			Question:    p.Q,
@@ -1294,7 +1293,7 @@ func processAiderFile(filePath string, stateDir string, workspace string) {
 			Status:      "success",
 			Tags:        []string{"aider"},
 		}
-		
+
 		loadConfig()
 		if cost, ok := calculateLogCost(entry); ok {
 			entry.Cost = cost
@@ -1302,7 +1301,7 @@ func processAiderFile(filePath string, stateDir string, workspace string) {
 		addLog(entry)
 		fmt.Printf("✅ [aider] %s\n", entry.Question)
 	}
-	
+
 	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", len(pairs))), 0644)
 }
 

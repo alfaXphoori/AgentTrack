@@ -41,7 +41,7 @@ func runReportCmd(args []string) {
 	// Aggregate statistics
 	var totalCost float64
 	var totalTokens int
-	
+
 	type projData struct {
 		Cost   float64
 		Tokens int
@@ -49,7 +49,7 @@ func runReportCmd(args []string) {
 		Files  map[string]int
 	}
 	projStats := make(map[string]*projData)
-	
+
 	var messages []string
 
 	for _, l := range filteredLogs {
@@ -85,14 +85,14 @@ func runReportCmd(args []string) {
 	var sb strings.Builder
 	sb.WriteString("# AgentTrack Developer Report\n\n")
 	sb.WriteString(fmt.Sprintf("**Generated at:** %s\n\n", time.Now().Format("2006-01-02 15:04:05")))
-	
+
 	sb.WriteString("## 📊 Executive Summary\n")
 	sb.WriteString(fmt.Sprintf("- **Total Invocations:** %d\n", len(filteredLogs)))
 	sb.WriteString(fmt.Sprintf("- **Total Tokens Used:** %d\n", totalTokens))
 	sb.WriteString(fmt.Sprintf("- **Total Cost:** $%.4f\n\n", totalCost))
 
 	sb.WriteString("## 📁 Project Breakdown\n")
-	
+
 	// Sort projects by cost
 	var pNames []string
 	for k := range projStats {
@@ -108,7 +108,7 @@ func runReportCmd(args []string) {
 		sb.WriteString(fmt.Sprintf("- Invocations: %d | Tokens: %d | Cost: $%.4f\n", pData.Count, pData.Tokens, pData.Cost))
 		if len(pData.Files) > 0 {
 			sb.WriteString("- **Files Modified:**\n")
-			
+
 			// Sort files by count
 			var fNames []string
 			for f := range pData.Files {
