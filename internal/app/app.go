@@ -2,11 +2,9 @@ package app
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"os"
@@ -1383,43 +1381,22 @@ func installHooks() {
 	// ---------------------------------------------------------------------------
 	// 1. Zsh / Bash Hooks (macOS/Linux)
 	// ---------------------------------------------------------------------------
-	profiles := []string{
-		filepath.Join(home, ".zshrc"),
-		filepath.Join(home, ".bashrc"),
-		filepath.Join(home, ".bash_profile"),
-		filepath.Join(home, ".profile"),
-	}
+	fullHookBlock := hookBlock(executable)
 
-	fullHookBlock := fmt.Sprintf(`
-# >>> AgentTrack Shell Hooks >>>
-# AgentTrack: Intercept Copilot CLI
-gh() {
-  if [ "$1" = "copilot" ]; then
-    "%s" run "gh $*" "gh-copilot"
-  else
-    command gh "$@"
-  fi
-}
-copilot() {
-  "%s" run "copilot $*" "copilot-cli"
-}
-# <<< AgentTrack Shell Hooks <<<`, executable, executable)
-
-	for _, profile := range profiles {
+	for _, profile := range shellProfiles(home) {
 		if _, err := os.Stat(profile); err != nil {
 			continue
 		}
 		data, _ := os.ReadFile(profile)
 		content := string(data)
 
-		// Regex to find and replace existing AgentTrack block if any
-		re := regexp.MustCompile("(?s)\n*# >>> AgentTrack Shell Hooks >>>.*?# <<< AgentTrack Shell Hooks <<<(\n|$)")
-		
+		// Replace an existing AgentTrack block if any. The regex consumes the
+		// newline after the block, so put one back to keep the next line intact.
 		var updated string
-		if re.MatchString(content) {
-			updated = re.ReplaceAllLiteralString(content, "\n"+fullHookBlock)
+		if hookBlockRe.MatchString(content) {
+			updated = hookBlockRe.ReplaceAllLiteralString(content, "\n"+fullHookBlock+"\n")
 		} else {
-			updated = content + "\n" + fullHookBlock
+			updated = content + "\n" + fullHookBlock + "\n"
 		}
 
 		if updated != content {
@@ -1855,73 +1832,9 @@ func Run() {
 		addLog(LogEntry{Message: message, Category: category, Tags: tags})
 
 	case "run":
-		if len(os.Args) < 3 {
-			fmt.Println("Error: Please provide a command to run (e.g., atrack run \"aider --message 'fix bug'\")")
-			return
+		if code := runAgentCmd(os.Args[2:]); code != 0 {
+			os.Exit(code)
 		}
-
-		agentCmdStr := os.Args[2]
-		model := config.DefaultModel
-		if len(os.Args) > 3 && os.Args[3] != "" {
-			model = os.Args[3]
-		}
-
-		fmt.Printf("🚀 AgentTrack Active Monitor: Starting %s\n", model)
-		startTime := time.Now()
-
-		var outBuf bytes.Buffer
-		mwOut := io.MultiWriter(os.Stdout, &outBuf)
-
-		err := runCmdWithPTY(agentCmdStr, mwOut)
-		if err != nil {
-			// Fallback if PTY fails or is unsupported (e.g., Windows)
-			cmd := exec.Command("sh", "-c", agentCmdStr)
-			cmd.Stdin = os.Stdin
-			cmd.Stdout = mwOut
-			cmd.Stderr = mwOut
-			err = cmd.Run()
-		}
-		endTime := time.Now()
-		duration := endTime.Sub(startTime).Seconds()
-
-		status := "success"
-		if err != nil {
-			status = "failed"
-			fmt.Printf("\n⚠️ Process exited with error: %v\n", err)
-		}
-
-		outputStr := sanitizePTYOutput(outBuf.String())
-
-		toolCallKeywords := []string{"Tool Call:", "Calling tool", "cmd", "grep_search", "view_file", "replace_file_content"}
-		toolCount := 0
-		for _, kw := range toolCallKeywords {
-			toolCount += strings.Count(outputStr, kw)
-		}
-
-		isEst := true
-		tIn := estimateTokens(agentCmdStr)
-		tOut := estimateTokens(outputStr)
-
-		entry := LogEntry{
-			Category:    "ActiveRun",
-			Question:    agentCmdStr,
-			Answer:      outputStr,
-			Model:       model,
-			TokensIn:    tIn,
-			TokensOut:   tOut,
-			IsEstimated: isEst,
-			Duration:    duration,
-			Status:      status,
-			ToolsUsed:   []string{fmt.Sprintf("%d_detected", toolCount)},
-		}
-
-		if model == "copilot-cli" {
-			entry.Answer = "(Copilot Interactive Session - see AutoLog entries for details)"
-			entry.TokensOut = 0
-		}
-
-		addLog(entry)
-		fmt.Printf("\n✅ AgentTrack Telemetry Captured: %.2f seconds, %d tool calls estimated.\n", duration, toolCount)
 
 	case "auto":
 		question, answer, model := "", "", config.DefaultModel

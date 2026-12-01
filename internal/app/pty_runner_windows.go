@@ -4,15 +4,19 @@ package app
 
 import (
 	"io"
-	"os"
 	"os/exec"
 )
 
-func runCmdWithPTY(agentCmdStr string, out io.Writer) error {
-	// Fallback for Windows without PTY
-	cmd := exec.Command("cmd", "/c", agentCmdStr)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = out
-	cmd.Stderr = out
-	return cmd.Run()
+// shellCommand builds the command for the shell-evaluated form of `atrack run`.
+func shellCommand(script string) *exec.Cmd {
+	return exec.Command("cmd", "/c", script)
 }
+
+// runCmdWithPTY has no PTY support on Windows. It never starts the child, so
+// the caller runs it once with plain pipes.
+func runCmdWithPTY(cmd *exec.Cmd, out io.Writer) error {
+	return errPTYUnavailable
+}
+
+// signalOf reports no signal on Windows, where processes are not signalled.
+func signalOf(exitErr *exec.ExitError) (int, bool) { return 0, false }
