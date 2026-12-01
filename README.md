@@ -4,7 +4,7 @@
 ### ⚡ AI Activity Tracker for the Terminal
 
 [![Version](https://img.shields.io/badge/version-0.17.1-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
-[![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
+[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=for-the-badge)](#-installation)
 
