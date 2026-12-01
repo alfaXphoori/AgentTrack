@@ -36,7 +36,7 @@ func getCopilotLoggedCount(stateDir, sessionID string) int {
 
 func saveCopilotLoggedCount(stateDir, sessionID string, count int) {
 	stateFile := filepath.Join(stateDir, sessionID+".logged")
-	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", count)), 0644)
+	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", count)), privateFilePerm)
 }
 
 func extractCopilotResponse(responseList []interface{}) string {
@@ -240,7 +240,7 @@ func watchCopilot() {
 		storagePath = filepath.Join(homeDir, ".config", "Code", "User", "workspaceStorage")
 	}
 
-	stateDir := filepath.Join(homeDir, ".atrack", "vscode_copilot_state")
+	stateDir := watcherStateDir("vscode_copilot_state")
 	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {
@@ -276,7 +276,7 @@ func getCopilotCLILoggedCount(stateDir, sessionID string) int {
 
 func saveCopilotCLILoggedCount(stateDir, sessionID string, count int) {
 	stateFile := filepath.Join(stateDir, sessionID+".logged")
-	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", count)), 0644)
+	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", count)), privateFilePerm)
 }
 
 var copilotCLICleanRe = regexp.MustCompile(`(?s)<current_datetime>.*?</current_datetime>\s*|<system_reminder>.*?</system_reminder>\s*`)
@@ -461,7 +461,7 @@ func watchCopilotCLI() {
 	fmt.Println("🔍 Starting Copilot CLI Watcher...")
 	homeDir, _ := os.UserHomeDir()
 	storagePath := filepath.Join(homeDir, ".copilot", "session-state")
-	stateDir := filepath.Join(homeDir, ".atrack", "copilot_cli_state")
+	stateDir := watcherStateDir("copilot_cli_state")
 	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {
@@ -593,7 +593,7 @@ func PrimeWatchers() {
 	}
 
 	// 1. Prime Gemini
-	stateDir := filepath.Join(home, ".atrack", "watch_state")
+	stateDir := watcherStateDir("watch_state")
 	os.MkdirAll(stateDir, privateDirPerm)
 
 	geminiTmp := filepath.Join(home, ".gemini", "tmp")
@@ -607,7 +607,7 @@ func PrimeWatchers() {
 		for _, s := range sessions {
 			pairs := countGeminiPairs(s)
 			stateFile := filepath.Join(stateDir, filepath.Base(s)+".logged")
-			os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", pairs)), 0644)
+			os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", pairs)), privateFilePerm)
 		}
 	}
 
@@ -626,7 +626,7 @@ func PrimeWatchers() {
 				baseName = "transcript_" + dirParts[len(dirParts)-4] + ".jsonl"
 			}
 			stateFile := filepath.Join(stateDir, baseName+".logged")
-			os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", pairs)), 0644)
+			os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", pairs)), privateFilePerm)
 			markAgyHookBaseline(stateDir, baseName, d.Name())
 		}
 	}
@@ -646,7 +646,7 @@ func PrimeWatchers() {
 		storagePath = filepath.Join(home, ".config", "Code", "User", "workspaceStorage")
 	}
 
-	copilotStateDir := filepath.Join(home, ".atrack", "vscode_copilot_state")
+	copilotStateDir := watcherStateDir("vscode_copilot_state")
 	os.MkdirAll(copilotStateDir, privateDirPerm)
 
 	matches, _ := filepath.Glob(filepath.Join(storagePath, "*", "chatSessions", "*.jsonl"))
@@ -658,7 +658,7 @@ func PrimeWatchers() {
 	}
 
 	// 3. Prime Copilot CLI
-	copilotCLIStateDir := filepath.Join(home, ".atrack", "copilot_cli_state")
+	copilotCLIStateDir := watcherStateDir("copilot_cli_state")
 	os.MkdirAll(copilotCLIStateDir, privateDirPerm)
 
 	copilotCLIStorage := filepath.Join(home, ".copilot", "session-state")
@@ -677,7 +677,7 @@ func PrimeWatchers() {
 	}
 
 	// 4. Prime Claude CLI
-	claudeCLIStateDir := filepath.Join(home, ".atrack", "claude_cli_state")
+	claudeCLIStateDir := watcherStateDir("claude_cli_state")
 	os.MkdirAll(claudeCLIStateDir, privateDirPerm)
 
 	claudeCLIStorage := filepath.Join(home, ".claude", "projects")
@@ -696,7 +696,7 @@ func PrimeWatchers() {
 	}
 
 	// 5. Prime Codex CLI
-	codexCLIStateDir := filepath.Join(home, ".atrack", "codex_cli_state")
+	codexCLIStateDir := watcherStateDir("codex_cli_state")
 	os.MkdirAll(codexCLIStateDir, privateDirPerm)
 
 	codexCLIStorage := filepath.Join(home, ".codex", "sessions")
@@ -884,7 +884,7 @@ func processGeminiSession(filePath, stateDir string) {
 			if time.Since(info.ModTime()) > 1*time.Minute {
 				// We need to count current pairs first to know what to ignore
 				currentPairs := countGeminiPairs(filePath)
-				os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", currentPairs)), 0644)
+				os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", currentPairs)), privateFilePerm)
 				markAgyHookBaseline(stateDir, baseName, agyBrainSessionID(filePath))
 				return
 			}
@@ -1164,7 +1164,7 @@ func processGeminiSession(filePath, stateDir string) {
 		fmt.Printf("%s [%s] [%ss] %s\n", icon, p.Model, dur, qDisp)
 	}
 
-	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", len(pairs))), 0644)
+	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", len(pairs))), privateFilePerm)
 }
 
 func watchGemini() {
@@ -1180,7 +1180,7 @@ func watchGemini() {
 	homeDir, _ := os.UserHomeDir()
 	geminiTmp := filepath.Join(homeDir, ".gemini", "tmp")
 	geminiBrain := filepath.Join(homeDir, ".gemini", "antigravity-cli", "brain")
-	stateDir := filepath.Join(homeDir, ".atrack", "watch_state")
+	stateDir := watcherStateDir("watch_state")
 	os.MkdirAll(stateDir, privateDirPerm)
 
 	if _, err := os.Stat(geminiTmp); os.IsNotExist(err) {
@@ -1302,7 +1302,7 @@ func processAiderFile(filePath string, stateDir string, workspace string) {
 		fmt.Printf("✅ [aider] %s\n", entry.Question)
 	}
 
-	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", len(pairs))), 0644)
+	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", len(pairs))), privateFilePerm)
 }
 
 func watchAider() {
@@ -1315,8 +1315,7 @@ func watchAider() {
 	defer fileLock.Unlock()
 
 	fmt.Println("🔍 Starting Aider Watcher (Go Native)...")
-	homeDir, _ := os.UserHomeDir()
-	stateDir := filepath.Join(homeDir, ".atrack", "aider_state")
+	stateDir := watcherStateDir("aider_state")
 	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {
@@ -1366,7 +1365,7 @@ func getClaudeLoggedCount(stateDir, sessionID string) int {
 
 func saveClaudeLoggedCount(stateDir, sessionID string, count int) {
 	stateFile := filepath.Join(stateDir, sessionID+".logged")
-	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", count)), 0644)
+	os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", count)), privateFilePerm)
 }
 
 func parseClaudeTurns(filePath string, isOld bool) ([]claudeTurn, error) {
@@ -1552,7 +1551,7 @@ func watchClaude() {
 	fmt.Println("🔍 Starting Claude CLI Watcher...")
 	homeDir, _ := os.UserHomeDir()
 	storagePath := filepath.Join(homeDir, ".claude", "projects")
-	stateDir := filepath.Join(homeDir, ".atrack", "claude_cli_state")
+	stateDir := watcherStateDir("claude_cli_state")
 	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {
@@ -1616,7 +1615,7 @@ func getCodexLoggedCount(stateDir, sessionID string) int {
 
 func saveCodexLoggedCount(stateDir, sessionID string, count int) {
 	stateFile := filepath.Join(stateDir, sessionID+".logged")
-	_ = os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", count)), 0644)
+	_ = os.WriteFile(stateFile, []byte(fmt.Sprintf("%d", count)), privateFilePerm)
 }
 
 func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
@@ -1794,7 +1793,7 @@ func watchCodex() {
 	fmt.Println("🔍 Starting Codex CLI Watcher...")
 	homeDir, _ := os.UserHomeDir()
 	storagePath := filepath.Join(homeDir, ".codex", "sessions")
-	stateDir := filepath.Join(homeDir, ".atrack", "codex_cli_state")
+	stateDir := watcherStateDir("codex_cli_state")
 	os.MkdirAll(stateDir, privateDirPerm)
 
 	for {

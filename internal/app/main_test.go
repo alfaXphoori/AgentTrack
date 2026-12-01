@@ -45,7 +45,9 @@ func TestTracker(t *testing.T) {
 	openRouterURL := ""
 	runCmd := func(args ...string) (string, error) {
 		cmd := exec.Command("./tracker_test_bin.exe", args...)
-		env := append(os.Environ(), "ATRACK_HOME="+testHome)
+		// HOME too, so commands that read tool directories (e.g. `clear`
+		// priming the watchers) never touch the real home.
+		env := append(os.Environ(), "ATRACK_HOME="+testHome, "HOME="+testHome, "USERPROFILE="+testHome)
 		if openRouterURL != "" {
 			env = append(env, "ATRACK_OPENROUTER_MODELS_URL="+openRouterURL)
 		}
