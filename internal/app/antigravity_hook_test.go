@@ -158,3 +158,31 @@ func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
 		t.Fatalf("third turn = %d/%d, want 50/5", logs[2].TokensIn, logs[2].TokensOut)
 	}
 }
+
+// Without hook data, Gemini/Antigravity tokens are len/4 estimates and must
+// be flagged as such.
+func TestProcessGeminiSessionFlagsEstimatedTokens(t *testing.T) {
+	home := isolateHome(t)
+	loadConfig()
+	t.Setenv("ATRACK_AGY_HOOK_LOG", filepath.Join(home, "no-capture.jsonl"))
+
+	dir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", "u-1", ".system_generated", "logs")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(dir, "transcript.jsonl")
+	data := `{"source":"USER_EXPLICIT","content":"what is two plus two"}` + "\n" + `{"source":"MODEL","content":"four"}` + "\n"
+	if err := os.WriteFile(transcript, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(home, "state")
+	if err := os.MkdirAll(state, 0755); err != nil {
+		t.Fatal(err)
+	}
+	processGeminiSession(transcript, state)
+
+	logs := getLogsFromAllFiles()
+	if len(logs) != 1 || !logs[0].IsEstimated {
+		t.Fatalf("entries = %+v, want one entry flagged is_estimated", logs)
+	}
+}

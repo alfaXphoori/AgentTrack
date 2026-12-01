@@ -1128,7 +1128,7 @@ func processGeminiSession(filePath, stateDir string) {
 			Model:       p.Model,
 			TokensIn:    tIn,
 			TokensOut:   tOut,
-			IsEstimated: false,
+			IsEstimated: true, // len/4 content estimate unless hook usage is attached below
 			Duration:    durFloat,
 			SessionID:   sessionID,
 			Status:      "success",
@@ -1634,6 +1634,11 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 	var sessionTotal, turnStart codexUsage
 	hasQuestion := false
 	turnFinished := false
+	// sawTokenCount mirrors the inclusion rule older versions used (a turn
+	// with no answer still counted once a token_count arrived in it). The
+	// per-session ".logged" state is a turn count, so the rule must not
+	// change or existing state would point at the wrong turn.
+	sawTokenCount := false
 
 	closeTurn := func() {
 		usage := sessionTotal.sub(turnStart)
@@ -1641,7 +1646,7 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 			usage = codexUsage{}
 		}
 		hasUsage := usage != codexUsage{}
-		if hasQuestion && (turnFinished || (isOld && len(currentAnswer) > 0)) && (len(currentAnswer) > 0 || hasUsage) {
+		if hasQuestion && (turnFinished || (isOld && len(currentAnswer) > 0)) && (len(currentAnswer) > 0 || hasUsage || (sawTokenCount && sessionTotal.output > 0)) {
 			turns = append(turns, codexTurn{
 				question: currentQuestion,
 				answer:   strings.Join(currentAnswer, "\n"),
@@ -1678,6 +1683,7 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 					currentQuestion = msg
 					currentAnswer = []string{}
 					turnStart = sessionTotal
+					sawTokenCount = false
 					hasQuestion = true
 					turnFinished = false
 				} else if payloadType == "agent_message" {
@@ -1688,6 +1694,7 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 				} else if payloadType == "token_count" {
 					if total, ok := codexTotalUsage(payload); ok {
 						sessionTotal = total
+						sawTokenCount = true
 					}
 				} else if payloadType == "task_complete" {
 					turnFinished = true

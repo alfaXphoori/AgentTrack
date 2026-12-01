@@ -108,3 +108,42 @@ func TestProcessCodexFileLogsBilledUsage(t *testing.T) {
 		}
 	}
 }
+
+// The ".logged" state counts turns, so which turns count must match older
+// versions: an answerless turn counted iff a token_count arrived in it.
+func TestParseCodexTurnsCountMatchesLegacyRule(t *testing.T) {
+	write := func(lines ...string) string {
+		p := filepath.Join(t.TempDir(), "rollout.jsonl")
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// q2 has no answer but a (repeated) token_count: counted, as before.
+	p := write(
+		codexEvent("user_message", "q1"), codexEvent("agent_message", "a1"), codexTokenCount(1000, 0, 50), codexEvent("task_complete", ""),
+		codexEvent("user_message", "q2"), codexTokenCount(1000, 0, 50), codexEvent("task_complete", ""),
+		codexEvent("user_message", "q3"), codexEvent("agent_message", "a3"), codexTokenCount(1500, 0, 80), codexEvent("task_complete", ""),
+	)
+	turns, err := parseCodexTurns(p, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 3 {
+		t.Fatalf("got %d turns, want 3 (answerless turn with token_count must count)", len(turns))
+	}
+	if turns[1].hasUsage || turns[2].usage != (codexUsage{input: 500, output: 30}) {
+		t.Fatalf("usage: q2=%+v/%v q3=%+v", turns[1].usage, turns[1].hasUsage, turns[2].usage)
+	}
+
+	// q2 has neither answer nor token_count: not counted, as before.
+	p = write(
+		codexEvent("user_message", "q1"), codexEvent("agent_message", "a1"), codexTokenCount(1000, 0, 50), codexEvent("task_complete", ""),
+		codexEvent("user_message", "q2"), codexEvent("task_complete", ""),
+		codexEvent("user_message", "q3"), codexEvent("agent_message", "a3"), codexEvent("task_complete", ""),
+	)
+	if turns, _ = parseCodexTurns(p, false); len(turns) != 2 {
+		t.Fatalf("got %d turns, want 2", len(turns))
+	}
+}

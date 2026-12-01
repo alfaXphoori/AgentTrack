@@ -139,7 +139,7 @@ func loadAgyBaseline(stateDir, stateKey string) (AntigravityHookUsage, bool) {
 
 func saveAgyBaseline(stateDir, stateKey string, u AntigravityHookUsage) {
 	if data, err := json.Marshal(u); err == nil {
-		_ = os.WriteFile(agyBaselinePath(stateDir, stateKey), data, 0644)
+		_ = os.WriteFile(agyBaselinePath(stateDir, stateKey), data, 0600)
 	}
 }
 
