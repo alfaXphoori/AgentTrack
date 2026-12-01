@@ -2,9 +2,11 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -88,6 +90,9 @@ type LogEntry struct {
 	GitRoot     string   `json:"git_root,omitempty"`   // Root of the Git repository
 	Tags        []string `json:"tags,omitempty"`
 	Files       []string `json:"files,omitempty"` // Files modified or mentioned
+	// SourceID identifies the transcript record a watcher logged this entry
+	// from ("tool:session:turn"), so the same turn is never written twice.
+	SourceID string `json:"source_id,omitempty"`
 
 	// ID is the entry's position across all log files, as used by
 	// `atrack edit/delete <id>`. Set when logs are loaded; never stored.
@@ -284,6 +289,22 @@ func readLogsFromFile(path string) []LogEntry {
 	return logs
 }
 
+// fileHasSourceID reports whether any line of f carries source_id id.
+func fileHasSourceID(f *os.File, id string) (bool, error) {
+	key, err := json.Marshal(id)
+	if err != nil {
+		return false, err
+	}
+	needle := append([]byte(`"source_id":`), key...)
+	lr := newLineReader(io.NewSectionReader(f, 0, 1<<62), 0, 0)
+	for line := range lr.Lines(f.Name()) {
+		if bytes.Contains(line, needle) {
+			return true, nil
+		}
+	}
+	return false, lr.Err()
+}
+
 func appendLogToFile(path string, entry LogEntry) error {
 	fileLock := flock.New(path + ".lock")
 	err := fileLock.Lock()
@@ -301,6 +322,11 @@ func appendLogToFile(path string, entry LogEntry) error {
 	// -------------------------------------------------------------------------
 	// Deduplication Logic: Check last entry to prevent double-saving
 	// -------------------------------------------------------------------------
+	if entry.SourceID != "" {
+		if seen, err := fileHasSourceID(f, entry.SourceID); err == nil && seen {
+			return nil // this turn is already in the file
+		}
+	}
 	info, err := f.Stat()
 	if err == nil && info.Size() > 0 {
 		// Read last 4KB to find the last line

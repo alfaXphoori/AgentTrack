@@ -1,0 +1,317 @@
+package app
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// ---------------------------------------------------------------------------
+// Watcher state v2
+//
+// Older watchers stored one number per session: how many turns had been
+// logged. Re-parsing the whole file and comparing counts breaks when the
+// parser's idea of a "turn" changes between passes (for example, once a file
+// has been idle for two minutes), which logged turns twice or never.
+//
+// v2 keeps, per watched file:
+//   - a byte offset that only moves past turns that are finished, so the next
+//     pass re-reads at most the turn still in progress;
+//   - the IDs of turns at or after that offset that were already logged, so a
+//     turn logged early (idle) is not logged again when it finishes;
+//   - a fingerprint of the file's head, to notice a file rewritten in place.
+//
+// State lives at <appDir>/state/v2/<tool>/<sha256(path)[:32]>.json.
+// ---------------------------------------------------------------------------
+
+const (
+	watchStateVersion = 2
+	watchHeadLen      = 4096
+	maxEmittedIDs     = 512
+)
+
+type watchState struct {
+	Version int    `json:"version"`
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mtime_ns"`
+	// Offset is where the next pass starts reading: the start of the first
+	// unfinished turn, or the end of the last complete line.
+	Offset  int64  `json:"offset"`
+	HeadLen int    `json:"head_len"`
+	HeadSHA string `json:"head_sha256"`
+	// Idle records whether the file counted as idle at the last pass; with
+	// size and mtime unchanged, a pass would produce nothing new.
+	Idle bool `json:"idle"`
+	// LegacyTurns counts turns the pre-v2 watcher would have counted, and is
+	// mirrored into its <session>.logged file so a downgrade does not re-log.
+	LegacyTurns int `json:"legacy_turns"`
+	// Emitted holds IDs of already-handled turns at or after Offset.
+	Emitted []string `json:"emitted,omitempty"`
+}
+
+func watchStatePath(tool, path string) string {
+	sum := sha256.Sum256([]byte(path))
+	return filepath.Join(getAppDir(), "state", "v2", tool, hex.EncodeToString(sum[:])[:32]+".json")
+}
+
+func loadWatchState(tool, path string) (*watchState, bool) {
+	data, err := os.ReadFile(watchStatePath(tool, path))
+	if err != nil {
+		return nil, false
+	}
+	var st watchState
+	if json.Unmarshal(data, &st) != nil || st.Version != watchStateVersion || st.Path != path {
+		return nil, false
+	}
+	return &st, true
+}
+
+// save writes the state atomically (temp file + rename), private to the user.
+func (st *watchState) save(tool string) error {
+	p := watchStatePath(tool, st.Path)
+	if err := os.MkdirAll(filepath.Dir(p), privateDirPerm); err != nil {
+		return err
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".state-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(privateFilePerm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), p)
+}
+
+func (st *watchState) hasEmitted(id string) bool {
+	for _, e := range st.Emitted {
+		if e == id {
+			return true
+		}
+	}
+	return false
+}
+
+// fileHead hashes the first n bytes of f (fewer if the file is shorter).
+func fileHead(f *os.File, n int) (int, string) {
+	buf := make([]byte, n)
+	got, _ := io.ReadFull(io.NewSectionReader(f, 0, int64(n)), buf)
+	sum := sha256.Sum256(buf[:got])
+	return got, hex.EncodeToString(sum[:])
+}
+
+// ---------------------------------------------------------------------------
+// Append-only sources
+// ---------------------------------------------------------------------------
+
+// sourceTurn is one exchange found by a parser.
+type sourceTurn struct {
+	ID    string // stable within the file (record UUID, or "@<offset>")
+	Start int64  // offset of the turn's first line
+	// Done: the turn's end was seen, so the resume offset may move past it.
+	Done bool
+	// Ready: it has content and may be logged before it is Done once the file
+	// has been idle (logged once, never amended).
+	Ready bool
+	// Skip: handled like any other turn but never written to the log.
+	Skip bool
+	// Legacy: the pre-v2 watcher counted this turn in its .logged number.
+	Legacy bool
+	Entry  LogEntry
+}
+
+func (t sourceTurn) emittable(idle bool) bool { return t.Done || (idle && t.Ready) }
+
+// appendSource drives a watcher for append-only session files (JSONL
+// transcripts). Parse must be pure: read f from offset `from` and return the
+// turns that start there or later, plus the offset after the last complete
+// line it read.
+type appendSource struct {
+	Tool      string // state namespace, e.g. "claude"
+	IdleAfter time.Duration
+	Parse     func(f *os.File, from int64) (turns []sourceTurn, end int64, err error)
+
+	// Legacy .logged count for path, for one-time migration and so a
+	// downgrade keeps working. Either may be nil.
+	LegacyCount     func(path string) (int, bool)
+	SaveLegacyCount func(path string, n int)
+
+	// Log writes one turn. Defaults to addLog.
+	Log func(LogEntry)
+}
+
+// process logs the new turns of one session file and updates its state.
+func (src appendSource) process(path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return
+	}
+	idle := time.Since(info.ModTime()) > src.IdleAfter
+
+	st, ok := loadWatchState(src.Tool, path)
+	switch {
+	case ok && st.Size == info.Size() && st.ModTime == info.ModTime().UnixNano() && st.Idle == idle:
+		return // nothing changed since the last pass
+	case ok && src.rewritten(st, f, info):
+		// Rewritten or truncated in place: what was logged cannot be matched
+		// to what is there now. Prefer missing a turn to logging one twice.
+		src.prime(path)
+		return
+	case ok:
+		// Normal incremental pass below.
+	default:
+		if n, legacy := src.legacy(path); legacy {
+			st = src.migrate(f, path, n)
+		} else if info.ModTime().Before(watcherStartTime) {
+			src.prime(path) // history from before the watcher started
+			return
+		} else {
+			st = &watchState{Version: watchStateVersion, Path: path}
+		}
+	}
+	src.advance(f, info, st, idle, false)
+}
+
+// prime marks everything currently in path as handled without logging it.
+func (src appendSource) prime(path string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return
+	}
+	st := &watchState{Version: watchStateVersion, Path: path}
+	src.advance(f, info, st, true, true)
+}
+
+// migrate builds v2 state for a session the pre-v2 watcher had counted n
+// turns of: every turn up to and including the n-th counted one is marked as
+// handled. If the file has fewer than n such turns, all turns are marked.
+func (src appendSource) migrate(f *os.File, path string, n int) *watchState {
+	st := &watchState{Version: watchStateVersion, Path: path}
+	if n <= 0 {
+		return st
+	}
+	turns, _, err := src.Parse(f, 0)
+	if err != nil {
+		return st
+	}
+	seen := 0
+	for _, t := range turns {
+		if seen >= n {
+			break
+		}
+		st.Emitted = append(st.Emitted, t.ID)
+		if t.Legacy {
+			seen++
+		}
+	}
+	return st
+}
+
+// advance parses from st.Offset, logs turns not yet handled (unless markOnly),
+// moves the offset past finished turns and saves the state.
+func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, idle, markOnly bool) {
+	turns, end, err := src.Parse(f, st.Offset)
+	if err != nil {
+		return
+	}
+	logf := src.Log
+	if logf == nil {
+		logf = addLog
+	}
+
+	for _, t := range turns {
+		if !(markOnly || t.emittable(idle)) || st.hasEmitted(t.ID) {
+			continue
+		}
+		st.Emitted = append(st.Emitted, t.ID)
+		if !markOnly && !t.Skip {
+			logf(t.Entry)
+		}
+	}
+
+	// The offset may pass every leading finished turn; the first unfinished
+	// one is re-read next time.
+	next, k := end, len(turns)
+	for i, t := range turns {
+		if !t.Done {
+			next, k = t.Start, i
+			break
+		}
+	}
+	for _, t := range turns[:k] {
+		if t.Legacy {
+			st.LegacyTurns++
+		}
+	}
+	// Only IDs of turns that will be read again need remembering.
+	var keep []string
+	for _, t := range turns[k:] {
+		if st.hasEmitted(t.ID) {
+			keep = append(keep, t.ID)
+		}
+	}
+	if len(keep) > maxEmittedIDs {
+		keep = keep[len(keep)-maxEmittedIDs:]
+	}
+	st.Emitted = keep
+
+	st.Offset = next
+	st.Size = info.Size()
+	st.ModTime = info.ModTime().UnixNano()
+	st.Idle = idle
+	st.HeadLen, st.HeadSHA = fileHead(f, watchHeadLen)
+	if err := st.save(src.Tool); err != nil {
+		fmt.Fprintf(os.Stderr, "atrack: saving %s watcher state: %v\n", src.Tool, err)
+		return
+	}
+	if src.SaveLegacyCount != nil {
+		src.SaveLegacyCount(st.Path, st.LegacyTurns)
+	}
+}
+
+// rewritten reports whether the file no longer extends what was last seen.
+func (src appendSource) rewritten(st *watchState, f *os.File, info os.FileInfo) bool {
+	if info.Size() < st.Offset || info.Size() < int64(st.HeadLen) {
+		return true
+	}
+	if st.HeadLen == 0 {
+		return false // nothing was seen yet
+	}
+	got, sum := fileHead(f, st.HeadLen)
+	return got != st.HeadLen || sum != st.HeadSHA
+}
+
+func (src appendSource) legacy(path string) (int, bool) {
+	if src.LegacyCount == nil {
+		return 0, false
+	}
+	return src.LegacyCount(path)
+}
