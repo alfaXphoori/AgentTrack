@@ -137,7 +137,7 @@ go build -o atrack.exe ./cmd/atrack
 Get up and running in seconds:
 
 ```bash
-# Initialize rules for all AI agents in your project
+# Write ~/.atrack/rules.md and inject the logging rule into each AI tool's global config
 atrack init
 
 # Open the TUI dashboard to view your tracking
@@ -149,7 +149,7 @@ atrack dashboard
 ## 🎯 Features
 
 - 🔄 **Auto-Tracking:** Logs AI questions, answers, models, and token counts seamlessly in the background.
-- 📺 **TUI Dashboard:** 7-tab interactive dashboard: *Overview · Logs · Stats · Trends · Cost · Search · Settings*.
+- 📺 **TUI Dashboard:** 10-tab interactive dashboard: *Overview · Logs · Stats · Trends · Heatmap · Cost · Projects · Tags · Search · Settings*.
 - 🔴 **Live Watch:** Real-time log streaming directly inside the dashboard.
 - 💰 **Cost Tracking:** Per-model cost estimation via OpenRouter pricing.
 - 🔃 **OpenRouter Sync:** Pull the latest model prices with a single command.
@@ -162,7 +162,7 @@ atrack dashboard
 
 ## 📺 Dashboard
 
-Launch the dashboard with `atrack dashboard`. Navigate effortlessly using keys `1`–`7`:
+Launch the dashboard with `atrack dashboard`. Switch tabs with keys `1`–`9` and `0`, or by clicking a tab in the tab bar (mouse is enabled). `/` jumps to Search and `q` quits.
 
 | Key | Tab | Description |
 |:---:|:---|:---|
@@ -173,6 +173,9 @@ Launch the dashboard with `atrack dashboard`. Navigate effortlessly using keys `
 | `5` | **Cost** | Cost summary + detailed per-model cost breakdown. |
 | `6` | **Search** | Full-text search with a detailed view panel. |
 | `7` | **Settings** | Configuration, export options, and log management. |
+| `8` | **Heatmap** | GitHub-style activity graph; toggle between invocations and tokens. |
+| `9` | **Projects** | Per-project usage with drill-down to per-file token cost. |
+| `0` | **Tags** | Bar chart of tag usage frequency. |
 
 ---
 
@@ -257,17 +260,21 @@ atrack uninstall --yes       # non-interactive uninstall
 
 | Command | What it does |
 |:---|:---|
-| `atrack init` | Initialize rule files for supported AI agents in the current project. |
+| `atrack init` | Write `~/.atrack/rules.md` and inject the logging rule into supported AI tools' global configs (Cursor needs a manual paste). |
+| `atrack uninstall-rules` | Reverse exactly the config changes `atrack init` recorded. |
 | `atrack prime` | Mark all existing AI history as logged (Clean Start). |
+| `atrack autostart` | Install/uninstall the background watcher service (launchd / systemd user unit / Windows Registry). |
 | `atrack log` | Add a manual log entry. |
 | `atrack auto` | Record AI Q&A logs (used by wrappers/watchers). |
+| `atrack run "<cmd>" [model]` | Run an agent command under a PTY and log its output, duration, and estimated tokens. |
+| `atrack report [--ai]` | Generate a Markdown usage report; `--ai` adds a summary written by a local AI CLI. |
 | `atrack list` | Show logs (supports date/model/category filters). |
 | `atrack search` | Search logs by keyword, model, or tag. |
 | `atrack summary` | Show summary for today/week/month. |
 | `atrack stats` | Show usage and token statistics. |
 | `atrack stats model` | Show per-model usage breakdown. |
 | `atrack stats cost` | Show estimated cost by model. |
-| `atrack pricing sync` | Sync model pricing from OpenRouter. |
+| `atrack pricing sync`, `atrack update-pricing` | Sync model pricing from OpenRouter. |
 | `atrack dashboard` | Open the interactive terminal dashboard. |
 | `atrack watch` | Live watch logs in terminal. |
 | `atrack tag list` | List all used tags. |
@@ -287,14 +294,14 @@ atrack uninstall --yes       # non-interactive uninstall
 
 ## 🤖 AI Agent Integrations
 
-Run `atrack init` in any project to auto-generate rule files for all supported agents.
+Run `atrack init` once to install the logging rule globally. The canonical rule lives in `~/.atrack/rules.md`; every config AgentTrack touches is recorded so `atrack uninstall-rules` can undo it. Claude Code, Codex, Gemini CLI / Antigravity, GitHub Copilot (VS Code and CLI), and Aider are also tracked by background watchers that read their session files directly (`atrack autostart install`).
 
 | Agent | Integration |
 |:---|:---|
 | **Gemini CLI** | [`gemini-cli-atrack.sh`](scripts/gemini-cli-atrack.sh) native watcher or [`gemiatrack.sh`](scripts/gemiatrack.sh) wrapper |
 | **GitHub Copilot** | [integrations/copilot.md](integrations/copilot.md) |
-| **Cursor IDE** | `.cursorrules` *(auto-generated)* |
-| **Cline (VS Code)** | `.clinerules` *(auto-generated)* |
+| **Cursor IDE** | [integrations/cursor.md](integrations/cursor.md) *(manual: paste into Cursor's "Rules for AI")* |
+| **Cline (VS Code)** | [integrations/cline.md](integrations/cline.md) *(auto-configured by `atrack init`)* |
 | **Claude Code** | [integrations/claude-code.md](integrations/claude-code.md) |
 | **Aider** | [integrations/aider.md](integrations/aider.md) |
 | **Roo Code** | [integrations/roo-code.md](integrations/roo-code.md) |
