@@ -22,10 +22,6 @@ type ruleInstall struct {
 
 func manifestPath() string { return filepath.Join(getAppDir(), "installed_rules.json") }
 
-// resetInstalledManifest clears the record at the start of an init run so the
-// manifest always reflects the most recent configuration.
-func resetInstalledManifest() { _ = os.Remove(manifestPath()) }
-
 func loadInstalledRules() []ruleInstall {
 	var m []ruleInstall
 	if data, err := os.ReadFile(manifestPath()); err == nil {
@@ -34,8 +30,23 @@ func loadInstalledRules() []ruleInstall {
 	return m
 }
 
-// recordRule appends one reversible install entry to the manifest.
+// manifestHas reports whether an install is already recorded.
+func manifestHas(tool, kind, path, key string) bool {
+	for _, e := range loadInstalledRules() {
+		if e == (ruleInstall{Tool: tool, Kind: kind, Path: path, Key: key}) {
+			return true
+		}
+	}
+	return false
+}
+
+// recordRule adds one reversible install entry to the manifest. Entries are
+// kept across `atrack init` runs (a re-run must not forget what an earlier
+// run injected) and recorded once.
 func recordRule(tool, kind, path, key string) {
+	if manifestHas(tool, kind, path, key) {
+		return
+	}
 	m := append(loadInstalledRules(), ruleInstall{Tool: tool, Kind: kind, Path: path, Key: key})
 	if data, err := json.MarshalIndent(m, "", "  "); err == nil {
 		_ = os.WriteFile(manifestPath(), data, 0644)
