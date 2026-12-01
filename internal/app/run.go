@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,11 +135,20 @@ func exitCodeOf(err error) int {
 		return 0
 	}
 	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr.ExitCode() > 0 {
-		return exitErr.ExitCode()
+	if errors.As(err, &exitErr) {
+		if code := exitErr.ExitCode(); code > 0 {
+			return code
+		}
+		if sig, ok := signalOf(exitErr); ok {
+			return 128 + sig // shell convention for a child killed by a signal
+		}
+		return 1
 	}
 	if errors.Is(err, exec.ErrNotFound) {
 		return 127
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return 126 // found but not executable, as a shell reports it
 	}
 	return 1
 }

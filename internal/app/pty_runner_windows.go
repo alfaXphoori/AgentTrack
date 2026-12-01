@@ -17,3 +17,6 @@ func shellCommand(script string) *exec.Cmd {
 func runCmdWithPTY(cmd *exec.Cmd, out io.Writer) error {
 	return errPTYUnavailable
 }
+
+// signalOf reports no signal on Windows, where processes are not signalled.
+func signalOf(exitErr *exec.ExitError) (int, bool) { return 0, false }

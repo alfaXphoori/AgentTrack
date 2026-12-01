@@ -24,6 +24,15 @@ func shellCommand(script string) *exec.Cmd {
 // not be started, i.e. before the child process exists; every other error is
 // the child's own result and must not trigger a re-run.
 func runCmdWithPTY(cmd *exec.Cmd, out io.Writer) error {
+	// A PTY only helps when the user is at a terminal. With piped or
+	// redirected stdin the PTY would echo the input and never deliver EOF,
+	// so a child that reads stdin to the end would hang forever. Decline
+	// before anything is started; the caller then runs the command once
+	// with plain pipes.
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return errPTYUnavailable
+	}
+
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errPTYUnavailable, err)
@@ -59,4 +68,12 @@ func runCmdWithPTY(cmd *exec.Cmd, out io.Writer) error {
 	_, _ = io.Copy(out, ptmx)
 
 	return <-errCh
+}
+
+// signalOf returns the signal number that terminated the process, if any.
+func signalOf(exitErr *exec.ExitError) (int, bool) {
+	if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return int(ws.Signal()), true
+	}
+	return 0, false
 }
