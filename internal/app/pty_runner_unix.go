@@ -3,6 +3,7 @@
 package app
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -13,12 +14,19 @@ import (
 	"golang.org/x/term"
 )
 
-func runCmdWithPTY(agentCmdStr string, out io.Writer) error {
-	cmd := exec.Command("sh", "-c", agentCmdStr)
-	
+// shellCommand builds the command for the shell-evaluated form of `atrack run`.
+func shellCommand(script string) *exec.Cmd {
+	return exec.Command("sh", "-c", script)
+}
+
+// runCmdWithPTY runs cmd attached to a pseudo-terminal, copying its output to
+// out. It returns an error wrapping errPTYUnavailable only when the PTY could
+// not be started, i.e. before the child process exists; every other error is
+// the child's own result and must not trigger a re-run.
+func runCmdWithPTY(cmd *exec.Cmd, out io.Writer) error {
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errPTYUnavailable, err)
 	}
 	defer func() { _ = ptmx.Close() }()
 
@@ -26,20 +34,17 @@ func runCmdWithPTY(agentCmdStr string, out io.Writer) error {
 	signal.Notify(ch, syscall.SIGWINCH)
 	go func() {
 		for range ch {
-			if err := pty.InheritSize(os.Stdin, ptmx); err != nil {
-				// ignoring resize errors
-			}
+			_ = pty.InheritSize(os.Stdin, ptmx) // resize errors are harmless
 		}
 	}()
 	ch <- syscall.SIGWINCH
 	defer func() { signal.Stop(ch); close(ch) }()
 
-	// Make terminal raw
-	oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
-	if err != nil {
-		return err
+	// Raw mode only makes sense when stdin is a terminal. The child is already
+	// running at this point, so a failure here must not abort the run.
+	if oldState, err := term.MakeRaw(int(os.Stdin.Fd())); err == nil {
+		defer func() { _ = term.Restore(int(os.Stdin.Fd()), oldState) }()
 	}
-	defer func() { _ = term.Restore(int(os.Stdin.Fd()), oldState) }()
 
 	go func() {
 		_, _ = io.Copy(ptmx, os.Stdin)

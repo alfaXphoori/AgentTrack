@@ -144,6 +144,7 @@ func runAutoStartService() {
 	defer fileLock.Unlock()
 
 	fmt.Println("🔍 AgentTrack auto-run service started")
+	refreshHooks()
 	manager := newAutoStartManager()
 
 	for {
