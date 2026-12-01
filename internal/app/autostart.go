@@ -1,8 +1,8 @@
 package app
 
 import (
-	"go/build"
 	"fmt"
+	"go/build"
 	"os"
 	"os/exec"
 	"path/filepath"
