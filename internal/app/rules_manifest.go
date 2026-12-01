@@ -42,7 +42,7 @@ func loadInstalledRules() []ruleInstall {
 	if err := json.Unmarshal(data, &m); err != nil {
 		// Keep the damaged record for the user instead of letting the next
 		// recordRule silently replace it and forget every earlier install.
-		backup := fmt.Sprintf("%s.corrupt-%d", manifestPath(), time.Now().Unix())
+		backup := uniqueBackupPath(manifestPath())
 		if os.Rename(manifestPath(), backup) == nil {
 			fmt.Printf("⚠️  %s was unreadable (%v); moved it to %s.\n", manifestPath(), err, backup)
 			fmt.Println("   Injections it recorded must be removed by hand; see that file.")
@@ -140,4 +140,17 @@ func uninstallRules() {
 		fmt.Printf(", %d need a manual edit (shown above)", manual)
 	}
 	fmt.Printf(".\nThe single source of truth remains at %s\n", filepath.Join(getAppDir(), "rules.md"))
+}
+
+// uniqueBackupPath returns <path>.corrupt-<timestamp>[-n] that does not exist
+// yet, so a second corrupt manifest never overwrites an earlier backup.
+func uniqueBackupPath(path string) string {
+	base := fmt.Sprintf("%s.corrupt-%s", path, time.Now().Format("20060102-150405"))
+	candidate := base
+	for i := 1; ; i++ {
+		if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+			return candidate
+		}
+		candidate = fmt.Sprintf("%s-%d", base, i)
+	}
 }

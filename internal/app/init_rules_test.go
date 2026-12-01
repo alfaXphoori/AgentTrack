@@ -260,3 +260,23 @@ func TestInitWritesPrivateFiles(t *testing.T) {
 		}
 	}
 }
+
+// Two corrupt manifests handled in the same second keep separate backups.
+func TestCorruptManifestBackupsDoNotOverwrite(t *testing.T) {
+	setupInitHome(t)
+	for _, content := range []string{"{AAA", "{BBB"} {
+		if err := os.WriteFile(manifestPath(), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		captureOutput(t, func() { loadInstalledRules() })
+	}
+	backups, _ := filepath.Glob(manifestPath() + ".corrupt-*")
+	var got []string
+	for _, b := range backups {
+		data, _ := os.ReadFile(b)
+		got = append(got, string(data))
+	}
+	if len(got) != 2 || !strings.Contains(strings.Join(got, ","), "{AAA") || !strings.Contains(strings.Join(got, ","), "{BBB") {
+		t.Fatalf("backups = %v (%q), want both corrupt manifests kept", backups, got)
+	}
+}
