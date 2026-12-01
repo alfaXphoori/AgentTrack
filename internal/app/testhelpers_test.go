@@ -1,11 +1,51 @@
 package app
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
+
+// TestMain makes the whole package hermetic by default, so a test that forgets
+// isolateHome still cannot touch the real home or the network:
+//   - HOME / USERPROFILE / ATRACK_HOME point at a fresh temp dir
+//   - OpenRouter pricing sync is off (tests that need it serve a local URL)
+//   - the Antigravity hook capture points into the temp dir
+//
+// Go's own cache locations are pinned first so `go build` inside tests still
+// uses the warm cache instead of one under the temp HOME.
+func TestMain(m *testing.M) {
+	os.Exit(runHermetic(m))
+}
+
+func runHermetic(m *testing.M) int {
+	for _, k := range []string{"GOPATH", "GOMODCACHE", "GOCACHE"} {
+		if os.Getenv(k) != "" {
+			continue
+		}
+		if out, err := exec.Command("go", "env", k).Output(); err == nil {
+			os.Setenv(k, strings.TrimSpace(string(out)))
+		}
+	}
+
+	home, err := os.MkdirTemp("", "atrack-test-home-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cannot create test home:", err)
+		return 1
+	}
+	defer os.RemoveAll(home)
+
+	os.Setenv("HOME", home)
+	os.Setenv("USERPROFILE", home)
+	os.Setenv("ATRACK_HOME", filepath.Join(home, ".atrack"))
+	os.Setenv("ATRACK_OPENROUTER_MODELS_URL", "off")
+	os.Setenv("ATRACK_AGY_HOOK_LOG", filepath.Join(home, "agy_statusline_capture.jsonl"))
+	return m.Run()
+}
 
 // isolateHome points every home-relative path used by a test at a temp dir so
 // nothing touches the real ~/.atrack, shell profiles or tool directories.
