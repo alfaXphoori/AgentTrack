@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -89,11 +88,10 @@ func parseAntigravityHookLog(path string) map[string]AntigravityHookUsage {
 	}
 
 	last := map[string][4]int{} // dedup the same call's usage repeated across refreshes
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 1024*1024), 16*1024*1024)
-	for sc.Scan() {
+	lr := newLineReader(f, 0, 0)
+	for raw := range lr.Lines(f.Name()) {
 		var l line
-		if json.Unmarshal(sc.Bytes(), &l) != nil {
+		if json.Unmarshal(raw, &l) != nil {
 			continue
 		}
 		if l.SessionID == "" || l.ContextWindow == nil || l.ContextWindow.CurrentUsage == nil {

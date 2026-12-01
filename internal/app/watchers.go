@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -66,13 +65,12 @@ func processCopilotFile(filePath, stateDir string) {
 
 	var sessionID string
 	var requests []map[string]interface{}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
+	lr := newLineReader(file, 0, 0)
 
 	// First pass
-	for scanner.Scan() {
+	for line := range lr.Lines(file.Name()) {
 		var data map[string]interface{}
-		if err := json.Unmarshal(scanner.Bytes(), &data); err != nil {
+		if err := json.Unmarshal(line, &data); err != nil {
 			continue
 		}
 
@@ -152,11 +150,10 @@ func processCopilotFile(filePath, stateDir string) {
 
 	// Second pass
 	file.Seek(0, 0)
-	scanner = bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
-	for scanner.Scan() {
+	lr = newLineReader(file, 0, 0)
+	for line := range lr.Lines(file.Name()) {
 		var data map[string]interface{}
-		if err := json.Unmarshal(scanner.Bytes(), &data); err != nil {
+		if err := json.Unmarshal(line, &data); err != nil {
 			continue
 		}
 		if kind, ok := data["kind"].(float64); ok && kind == 2 {
@@ -331,12 +328,11 @@ func parseCopilotCLITurns(filePath string) ([]copilotCLITurn, error) {
 	var bestOutputTokens int
 	inTurn := false
 
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 4*1024*1024), 4*1024*1024)
+	lr := newLineReader(file, 0, 0)
 
-	for scanner.Scan() {
+	for line := range lr.Lines(file.Name()) {
 		var event map[string]interface{}
-		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
+		if err := json.Unmarshal(line, &event); err != nil {
 			continue
 		}
 		eventType, _ := event["type"].(string)
@@ -395,7 +391,7 @@ func parseCopilotCLITurns(filePath string) ([]copilotCLITurn, error) {
 		})
 	}
 
-	return turns, scanner.Err()
+	return turns, lr.Err()
 }
 
 func processCopilotCLIFile(filePath, sessionID, stateDir string) {
@@ -537,12 +533,11 @@ func runDetectGeminiModel(cwd, homeDir string) string {
 		if err != nil {
 			continue
 		}
-		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
+		lr := newLineReader(file, 0, 0)
 		var model string
-		for scanner.Scan() {
+		for line := range lr.Lines(file.Name()) {
 			var data interface{}
-			if err := json.Unmarshal(scanner.Bytes(), &data); err == nil {
+			if err := json.Unmarshal(line, &data); err == nil {
 				if m := findGeminiModel(data); m != "" {
 					model = m
 				}
@@ -726,12 +721,11 @@ func scanCopilotFile(filePath string) (string, []map[string]interface{}) {
 
 	var sessionID string
 	var requests []map[string]interface{}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
+	lr := newLineReader(file, 0, 0)
 
-	for scanner.Scan() {
+	for line := range lr.Lines(file.Name()) {
 		var data map[string]interface{}
-		if err := json.Unmarshal(scanner.Bytes(), &data); err != nil {
+		if err := json.Unmarshal(line, &data); err != nil {
 			continue
 		}
 		kind, _ := data["kind"].(float64)
@@ -791,11 +785,10 @@ func countGeminiPairs(filePath string) int {
 	defer file.Close()
 
 	var turns []geminiTurn
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
-	for scanner.Scan() {
+	lr := newLineReader(file, 0, 0)
+	for line := range lr.Lines(file.Name()) {
 		var d map[string]interface{}
-		if err := json.Unmarshal(scanner.Bytes(), &d); err != nil {
+		if err := json.Unmarshal(line, &d); err != nil {
 			continue
 		}
 		typ, _ := d["type"].(string)
@@ -895,11 +888,10 @@ func processGeminiSession(filePath, stateDir string) {
 	sessionID := ""
 	agyModel := "agy"
 
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
-	for scanner.Scan() {
+	lr := newLineReader(file, 0, 0)
+	for line := range lr.Lines(file.Name()) {
 		var d map[string]interface{}
-		if err := json.Unmarshal(scanner.Bytes(), &d); err != nil {
+		if err := json.Unmarshal(line, &d); err != nil {
 			continue
 		}
 		if sid, ok := d["sessionId"].(string); ok {
@@ -1374,12 +1366,11 @@ func parseClaudeTurns(filePath string, isOld bool) ([]claudeTurn, error) {
 	hasQuestion := false
 	turnFinished := false
 
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
+	lr := newLineReader(file, 0, 0)
 
-	for scanner.Scan() {
+	for line := range lr.Lines(file.Name()) {
 		var event map[string]interface{}
-		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
+		if err := json.Unmarshal(line, &event); err != nil {
 			continue
 		}
 		eventType, _ := event["type"].(string)
@@ -1446,7 +1437,7 @@ func parseClaudeTurns(filePath string, isOld bool) ([]claudeTurn, error) {
 		})
 	}
 
-	return turns, scanner.Err()
+	return turns, lr.Err()
 }
 
 func isSystemClaudePrompt(content string) bool {
@@ -1646,12 +1637,11 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 		}
 	}
 
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
+	lr := newLineReader(file, 0, 0)
 
-	for scanner.Scan() {
+	for line := range lr.Lines(file.Name()) {
 		var event map[string]interface{}
-		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
+		if err := json.Unmarshal(line, &event); err != nil {
 			continue
 		}
 		eventType, _ := event["type"].(string)
@@ -1694,7 +1684,7 @@ func parseCodexTurns(filePath string, isOld bool) ([]codexTurn, error) {
 
 	closeTurn()
 
-	return turns, scanner.Err()
+	return turns, lr.Err()
 }
 
 func processCodexFile(filePath, sessionID, stateDir string) {
