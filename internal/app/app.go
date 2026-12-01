@@ -87,6 +87,12 @@ type LogEntry struct {
 	GitRoot     string   `json:"git_root,omitempty"`   // Root of the Git repository
 	Tags        []string `json:"tags,omitempty"`
 	Files       []string `json:"files,omitempty"`      // Files modified or mentioned
+
+	// ID is the entry's position across all log files, as used by
+	// `atrack edit/delete <id>`. Set when logs are loaded; never stored.
+	ID int `json:"-"`
+	// file is the log file the entry was read from (never stored).
+	file string
 }
 
 type DateFilter struct {
@@ -238,7 +244,13 @@ func getLogsFromAllFiles() []LogEntry {
 	files := getAllLogFiles()
 	for _, file := range files {
 		logs := readLogsFromFile(file)
+		for i := range logs {
+			logs[i].file = file
+		}
 		allLogs = append(allLogs, logs...)
+	}
+	for i := range allLogs {
+		allLogs[i].ID = i
 	}
 	return allLogs
 }
@@ -327,22 +339,19 @@ func appendLogToFile(path string, entry LogEntry) error {
 }
 
 func saveLogsToFile(path string, logs []LogEntry) {
-	fileLock := flock.New(path + ".lock")
-	if err := fileLock.Lock(); err != nil {
-		fmt.Printf("Warning: could not lock %s: %v\n", path, err)
-		return
-	}
-	defer fileLock.Unlock()
-
-	f, err := os.Create(path)
+	err := rewriteLogRecords(path, func([]logRecord) ([]logRecord, error) {
+		recs := make([]logRecord, 0, len(logs))
+		for _, e := range logs {
+			r, err := recordFor(e, nil)
+			if err != nil {
+				return nil, err
+			}
+			recs = append(recs, r)
+		}
+		return recs, nil
+	})
 	if err != nil {
-		return
-	}
-	defer f.Close()
-
-	for _, entry := range logs {
-		data, _ := json.Marshal(entry)
-		f.Write(append(data, '\n'))
+		fmt.Printf("Warning: could not write %s: %v\n", path, err)
 	}
 }
 
@@ -1079,11 +1088,8 @@ func renderLogs(logs []LogEntry) {
 	fmt.Printf("%s%-5s | %-5s | %-8s | Metadata / Q&A%s\n", ColorBold, "ID", "Time", "Cat", ColorReset)
 	fmt.Println(ColorGray + strings.Repeat("=", 100) + ColorReset)
 
-	for i, log := range displayLogs {
-		displayID := i
-		if config.Display.ReverseOrder {
-			displayID = len(logs) - 1 - i
-		}
+	for _, log := range displayLogs {
+		displayID := log.ID
 		category := logCategory(log)
 
 		estIn, estOut := "", ""
@@ -1212,40 +1218,51 @@ func logEntriesMatch(a LogEntry, b LogEntry) bool {
 		sameTags(a.Tags, b.Tags)
 }
 
-func resolveLogIndex(index int) (string, []LogEntry, int, LogEntry, error) {
+// resolveLogIndex maps an ID shown by `atrack list`/`search` to the file that
+// holds the entry and the entry itself.
+func resolveLogIndex(index int) (string, LogEntry, error) {
 	loadConfig()
 	logs := getLogsFromAllFiles()
+	if len(logs) == 0 {
+		return "", LogEntry{}, fmt.Errorf("there are no log entries")
+	}
 	if index < 0 || index >= len(logs) {
-		return "", nil, -1, LogEntry{}, fmt.Errorf("index %d out of range (0-%d)", index, len(logs)-1)
+		return "", LogEntry{}, fmt.Errorf("index %d out of range (0-%d)", index, len(logs)-1)
 	}
 
 	target := logs[index]
+	if target.file != "" {
+		return target.file, target, nil
+	}
 	t, err := parseTimestamp(target.Timestamp)
 	if err != nil {
-		return "", nil, -1, LogEntry{}, fmt.Errorf("error parsing timestamp: %v", err)
+		return "", LogEntry{}, fmt.Errorf("error parsing timestamp: %v", err)
 	}
-
-	path := getLogPath(t)
-	fileLogs := readLogsFromFile(path)
-
-	for i, log := range fileLogs {
-		if logEntriesMatch(log, target) {
-			return path, fileLogs, i, target, nil
-		}
-	}
-
-	return "", nil, -1, LogEntry{}, fmt.Errorf("could not find the exact log entry in the file")
+	return getLogPath(t), target, nil
 }
 
+// errLogEntryMoved is returned when the entry is no longer in its file by the
+// time the file is locked for rewriting (e.g. it was edited concurrently).
+var errLogEntryMoved = fmt.Errorf("could not find the exact log entry in the file; it may have changed, run the list again")
+
 func deleteLog(index int) {
-	path, fileLogs, fileIndex, target, err := resolveLogIndex(index)
+	path, target, err := resolveLogIndex(index)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return
 	}
 
-	newFileLogs := append(fileLogs[:fileIndex], fileLogs[fileIndex+1:]...)
-	saveLogsToFile(path, newFileLogs)
+	err = rewriteLogRecords(path, func(recs []logRecord) ([]logRecord, error) {
+		i := findLogRecord(recs, target)
+		if i < 0 {
+			return nil, errLogEntryMoved
+		}
+		return append(recs[:i], recs[i+1:]...), nil
+	})
+	if err != nil {
+		fmt.Printf("Error: %v\n", err)
+		return
+	}
 	fmt.Printf("Log #%d [%s] deleted successfully.\n", index, target.Timestamp)
 }
 
@@ -1255,7 +1272,7 @@ func editLog(index int, args []string) {
 		return
 	}
 
-	path, fileLogs, fileIndex, target, err := resolveLogIndex(index)
+	path, target, err := resolveLogIndex(index)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return
@@ -1275,7 +1292,7 @@ func editLog(index int, args []string) {
 		value = strings.Join(args[1:], " ")
 	}
 
-	updated := fileLogs[fileIndex]
+	updated := target
 	switch field {
 	case "message":
 		updated.Message = value
@@ -1294,8 +1311,22 @@ func editLog(index int, args []string) {
 		return
 	}
 
-	fileLogs[fileIndex] = updated
-	saveLogsToFile(path, fileLogs)
+	err = rewriteLogRecords(path, func(recs []logRecord) ([]logRecord, error) {
+		i := findLogRecord(recs, target)
+		if i < 0 {
+			return nil, errLogEntryMoved
+		}
+		r, err := recordFor(updated, recs[i].raw)
+		if err != nil {
+			return nil, err
+		}
+		recs[i] = r
+		return recs, nil
+	})
+	if err != nil {
+		fmt.Printf("Error: %v\n", err)
+		return
+	}
 	fmt.Printf("Log #%d updated: %s\n", index, field)
 }
 
@@ -1303,7 +1334,9 @@ func clearLogs() {
 	loadConfig()
 	files := getAllLogFiles()
 	for _, file := range files {
-		os.WriteFile(file, []byte(""), 0644)
+		if err := rewriteLogRecords(file, func([]logRecord) ([]logRecord, error) { return nil, nil }); err != nil {
+			fmt.Printf("Warning: could not clear %s: %v\n", file, err)
+		}
 	}
 	fmt.Println("All log files cleared.")
 
