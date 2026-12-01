@@ -50,13 +50,13 @@ echo "🪄 Configuring shell hooks (Copilot CLI Wrapper)..."
 # Autostart is already installed above.
 
 # 4. Install Global AI Rules
-echo "🪄 Installing Global Rules for AI Assistants (Cursor, Cline, Aider, Claude Code)..."
-atrack init --global
+echo "🪄 Adding the logging rule for tools without a watcher (Windsurf, Continue, Cline/Roo, Shell-GPT)..."
+atrack init
 
 echo ""
 echo "🎉 AgentTrack Installation Complete!"
 echo "--------------------------------------------------------"
-echo "All your AI tools (Cursor, Copilot, Gemini CLI, Claude Code) are now fully automated."
+echo "Claude Code, Codex, Gemini CLI / Antigravity, Copilot and Aider are tracked by background watchers."
 echo "AgentTrack has installed global rules for your tools. Your project directories will remain clean."
 echo ""
 if [ -n "$PROFILE_FILE" ]; then

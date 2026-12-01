@@ -13,7 +13,9 @@ You can define project rules for Windsurf to instruct the Cascade agent to autom
 ```markdown
 # AgentTrack Auto-Logging
 Cascade, at the end of every coding task or interaction with the user, you MUST execute the following command in the terminal to log your activity:
-`atrack auto "<user_question>" "<ai_summary>" "windsurf-cascade" 0 0`
+`atrack auto '<user_question>' '<ai_summary>' 'windsurf-cascade' 0 0`
+
+- Keep each value inside single quotes and remove any single quote (') from the values.
 
 - Replace `<user_question>` with the user's initial prompt or request.
 - Replace `<ai_summary>` with a concise summary of the code you wrote or modified.

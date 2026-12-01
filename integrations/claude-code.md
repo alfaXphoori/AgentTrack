@@ -1,20 +1,23 @@
 # Claude Code Integration for AgentTrack
 
-[Claude Code](https://docs.anthropic.com/en/docs/agents-and-tools/claude-code) is an official CLI coding assistant developed by Anthropic.
+[Claude Code](https://docs.anthropic.com/en/docs/claude-code) is Anthropic's CLI coding assistant.
 
 ## Setup
 
-To enforce auto-logging for Claude Code within your project, you can use its native convention of reading project-specific markdown instructions.
+Claude Code is tracked by AgentTrack's **background watcher**. It reads Claude Code's own session transcripts in `~/.claude/projects/`, so nothing has to be configured inside Claude Code and no tokens are spent on logging.
 
-1. Create a `CLAUDE.md` file in the root of your project:
-
-```markdown
-# AgentTrack Auto-Logging
-At the end of EVERY single interaction with the user, you MUST run the following command in the terminal to log your activity:
-`atrack auto "<user_question>" "<ai_summary>" "claude-code" 0 0`
-
-- Replace `<user_question>` with the core instruction the user provided.
-- Replace `<ai_summary>` with a brief summary of the modifications you made.
+```bash
+atrack autostart install
 ```
 
-2. When you run the `claude` command inside this directory, Claude Code will automatically ingest the `CLAUDE.md` file as part of its system prompt, ensuring it complies with your tracking requirements.
+Each completed turn is logged as an `AutoLog` entry with the prompt, a short answer summary, the model and the token counts from the transcript. Sessions that already existed when the watcher first started are skipped (run `atrack prime` to skip existing history again later).
+
+## Do not add a logging rule
+
+Older AgentTrack versions also put an "run `atrack auto` after every reply" instruction into Claude Code (`atrack init`, or a `CLAUDE.md` rule). With the watcher running that logs every turn twice. Current `atrack init` no longer configures Claude Code; if an older version did, remove it with:
+
+```bash
+atrack uninstall-rules && atrack init
+```
+
+If you added an AgentTrack rule to a `CLAUDE.md` yourself, delete it.

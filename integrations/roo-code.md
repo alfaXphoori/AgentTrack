@@ -13,7 +13,9 @@ Roo Code allows for detailed rule structures. To integrate AgentTrack, you can d
 ```markdown
 # AgentTrack Auto-Logging
 At the end of EVERY interaction or task completion, you MUST run the following command in the terminal to log your activity:
-`atrack auto "<user_question>" "<ai_summary>" "roo-code" 0 0`
+`atrack auto '<user_question>' '<ai_summary>' 'roo-code' 0 0`
+
+- Keep each value inside single quotes and remove any single quote (') from the values.
 
 - Replace `<user_question>` with the core instruction the user provided.
 - Replace `<ai_summary>` with a brief summary of the modifications you made.

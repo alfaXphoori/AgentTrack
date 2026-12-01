@@ -1,13 +1,30 @@
-# GitHub Copilot CLI Integration
+# GitHub Copilot Integration for AgentTrack
 
-When using `gh copilot suggest` or `gh copilot explain`, you can manually pipe or follow up with a log entry:
+## Copilot Chat in VS Code
+
+Tracked by AgentTrack's **background watcher**, which reads VS Code's chat session files (`workspaceStorage`):
 
 ```bash
-atrack auto "How to list files?" "Use ls -la" "gh-copilot"
+atrack autostart install
 ```
 
-For a more automated experience, you can create an alias in your `.zshrc` or `.bashrc`:
+## Copilot CLI (`copilot`) and `gh copilot`
+
+- The **watcher** reads Copilot CLI sessions in `~/.copilot/session-state/`.
+- On macOS and Linux, `atrack autostart install` also adds **shell hooks** to your shell profile (`.bashrc`, `.zshrc`, …) between `# >>> AgentTrack Shell Hooks >>>` markers. They route `copilot …` and `gh copilot …` through `atrack run`, which records the duration and output of the run:
+
 ```bash
-alias gha='atrack auto'
+copilot() {
+  'atrack' run --model copilot-cli -- copilot "$@"
+}
 ```
 
+Your arguments are passed to Copilot unchanged and are never evaluated by a shell, so a prompt containing `$(...)` or backticks is safe. The exit code of `copilot` is preserved.
+
+Load the hooks in an open terminal with `source ~/.bashrc` (or `~/.zshrc`). Hooks written by older versions are replaced automatically the next time the AgentTrack service starts.
+
+## Manual logging
+
+```bash
+atrack auto 'How to list files?' 'Use ls -la' 'gh-copilot' 0 0
+```

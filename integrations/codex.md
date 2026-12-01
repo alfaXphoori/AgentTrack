@@ -1,33 +1,17 @@
 # Codex CLI Integration for AgentTrack
 
-[Codex CLI](https://github.com/openai/codex-cli) (OpenAI's open-source agentic terminal tool) allows for project-specific instructions that the AI agent follows implicitly during sessions.
+[Codex CLI](https://github.com/openai/codex) is OpenAI's terminal coding agent.
 
 ## Setup
 
-To enforce auto-logging for the Codex CLI within your project, you can use the `AGENTS.md` file convention. Codex automatically discovers this file in the project root and appends its contents to the system prompt.
+Codex CLI is tracked by AgentTrack's **background watcher**, which reads Codex's session rollouts in `~/.codex/sessions/`:
 
-1. Create an `AGENTS.md` file in the root of your project:
-
-```markdown
-# AgentTrack Auto-Logging
-At the end of EVERY single interaction or completed task, you MUST run the following command in the terminal to log your activity:
-`atrack auto "<user_question>" "<ai_summary>" "codex-cli" 0 0`
-
-- Replace `<user_question>` with the core instruction the user provided.
-- Replace `<ai_summary>` with a brief summary of the modifications you made or the commands you executed.
+```bash
+atrack autostart install
 ```
 
-2. When you run `codex` inside this directory, it will read `AGENTS.md` and adhere to the AgentTrack auto-logging requirements.
+Each turn is logged with the prompt, a short answer summary, the model and **that turn's** billed usage: Codex records a running session total (`total_token_usage`), and AgentTrack logs the difference for each turn. Cached input is logged separately as cache tokens. Turns without usage data are logged with an estimate and marked as estimated.
 
-### Alternative: Custom Prompts
-If you prefer not to use `AGENTS.md`, you can create a custom slash command prompt in your global configuration:
-1. Create `~/.codex/prompts/log.md`:
-   ```markdown
-   ---
-   description: Generate a AgentTrack log command
-   ---
-   Generate the exact shell command to log the recent session using AgentTrack:
-   `atrack auto "<user_question>" "<ai_summary>" "codex-cli" 0 0`. 
-   Replace placeholders with context from our session. Do not execute it, just provide the command.
-   ```
-2. In Codex, type `/prompts:log` to generate the command.
+## Do not add a logging rule
+
+With the watcher running, an `AGENTS.md` instruction to run `atrack auto` would log every turn twice. If you added one, remove it.

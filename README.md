@@ -4,7 +4,7 @@
 ### ⚡ AI Activity Tracker for the Terminal
 
 [![Version](https://img.shields.io/badge/version-0.17.1-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
-[![Go](https://img.shields.io/badge/Go-1.21+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
+[![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=for-the-badge)](#-installation)
 
@@ -16,6 +16,15 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 </div>
 
 ---
+
+## ✨ Unreleased (next release)
+- **Security: no shell injection through prompts.** The Copilot shell hooks pass your arguments straight to `atrack run -- copilot "$@"`; prompt text such as `$(...)` or backticks is never executed. The logging rule written by `atrack init` single-quotes its arguments.
+- **`atrack run` runs your command exactly once** and exits with its exit code (127 not found, 126 not executable, 128+signal). With piped input it no longer hangs.
+- **Correct token totals:** Antigravity and Codex usage is now logged per turn instead of repeating the session total on every turn.
+- **`edit` / `delete` act on the entry you see** in `list` / `search`, never lose entries a watcher appends meanwhile, and keep fields they don't know.
+- **Private by default:** the data directory is `0700` and its files `0600`; existing installs are tightened automatically. macOS service logs moved out of `/tmp`.
+- **`atrack init` stops double-logging:** Claude Code, Codex, Gemini CLI / Antigravity, Copilot and Aider are tracked by background watchers, so `init` no longer injects the rule into them, and it no longer writes Aider or Open Interpreter configs. Re-running `init` keeps `uninstall-rules` fully reversible, and `uninstall-rules` keeps files you edited.
+- **`atrack report` honours its timeframe** (`today`, `week`, `month`, `all`, a date, or `--from/--to`).
 
 ## ✨ What's New in v0.17.1
 - **Antigravity Real Billed Tokens:** Recover Antigravity's true per-request usage (input / output / cache) from its live `statusLine` hook — its session transcript records none. Point AgentTrack at a hook capture log via `ATRACK_AGY_HOOK_LOG` (default `~/agy_statusline_capture.jsonl`); matching sessions then report real billed tokens (tagged `billed:statusline-hook`) instead of a content-only estimate. Inert when no capture is present.
@@ -45,15 +54,15 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 <summary><b>🛠️ Local Development / Testing (Use current source)</b></summary>
 
 If you are testing the latest local changes on this machine:
-```powershell
+```bash
 # 1. Install from current folder
 go install ./cmd/atrack
 
-# 2. Setup autostart & global hooks
+# 2. Start the background watchers (and, on macOS/Linux, the Copilot shell hooks)
 atrack autostart install
 
-# 3. Activate hooks (first time only)
-. $PROFILE
+# 3. Load the shell hooks in the current terminal (macOS/Linux, first time only)
+source ~/.bashrc   # or ~/.zshrc
 ```
 
 </details>
@@ -76,8 +85,6 @@ go install ./cmd/atrack
 ```bash
 go install github.com/alfaXphoori/AgentTrack/cmd/atrack@latest
 ```
-
-> Note: This repository is private, so `go install` requires authenticated GitHub access.
 
 </details>
 
@@ -137,7 +144,12 @@ go build -o atrack.exe ./cmd/atrack
 Get up and running in seconds:
 
 ```bash
-# Write ~/.atrack/rules.md and inject the logging rule into each AI tool's global config
+# Start the background watchers: Claude Code, Codex, Gemini CLI / Antigravity,
+# GitHub Copilot (VS Code and CLI) and Aider are then logged automatically
+atrack autostart install
+
+# Optional: add the logging rule for tools without a watcher
+# (Windsurf, Continue.dev, Cline / Roo Code, Shell-GPT)
 atrack init
 
 # Open the TUI dashboard to view your tracking
@@ -260,14 +272,15 @@ atrack uninstall --yes       # non-interactive uninstall
 
 | Command | What it does |
 |:---|:---|
-| `atrack init` | Write `~/.atrack/rules.md` and inject the logging rule into supported AI tools' global configs (Cursor needs a manual paste). |
-| `atrack uninstall-rules` | Reverse exactly the config changes `atrack init` recorded. |
+| `atrack init` | Write `~/.atrack/rules.md` and add the logging rule to tools without a watcher (Windsurf, Continue.dev, Cline / Roo Code, Shell-GPT role). Cursor needs a manual paste. |
+| `atrack uninstall-rules` | Reverse the config changes `atrack init` recorded; files you edited since are kept. |
 | `atrack prime` | Mark all existing AI history as logged (Clean Start). |
 | `atrack autostart` | Install/uninstall the background watcher service (launchd / systemd user unit / Windows Registry). |
 | `atrack log` | Add a manual log entry. |
 | `atrack auto` | Record AI Q&A logs (used by wrappers/watchers). |
-| `atrack run "<cmd>" [model]` | Run an agent command under a PTY and log its output, duration, and estimated tokens. |
-| `atrack report [--ai]` | Generate a Markdown usage report; `--ai` adds a summary written by a local AI CLI. |
+| `atrack run [--model M] -- <cmd> [args...]` | Run a command (no shell; arguments passed as-is) and log its output, duration and estimated tokens. Exits with the command's exit code. |
+| `atrack run "<shell cmd>" [model]` | Same, but the string is run through the shell (`sh -c`, `cmd /c` on Windows). |
+| `atrack report [today\|week\|month\|all\|YYYY-MM-DD] [--from D --to D] [--ai]` | Generate a Markdown usage report (default: today); `--ai` adds a summary written by a local AI CLI. |
 | `atrack list` | Show logs (supports date/model/category filters). |
 | `atrack search` | Search logs by keyword, model, or tag. |
 | `atrack summary` | Show summary for today/week/month. |
@@ -294,23 +307,25 @@ atrack uninstall --yes       # non-interactive uninstall
 
 ## 🤖 AI Agent Integrations
 
-Run `atrack init` once to install the logging rule globally. The canonical rule lives in `~/.atrack/rules.md`; every config AgentTrack touches is recorded so `atrack uninstall-rules` can undo it. Claude Code, Codex, Gemini CLI / Antigravity, GitHub Copilot (VS Code and CLI), and Aider are also tracked by background watchers that read their session files directly (`atrack autostart install`).
+AgentTrack tracks tools in one of two ways:
 
-| Agent | Integration |
+- **Background watchers** (`atrack autostart install`) read a tool's own session files. Nothing to configure in the tool, and no tokens spent on logging.
+- **Logging rule** (`atrack init`) adds an instruction asking the assistant to run `atrack auto ...` after each reply, for tools that have no readable session files. The rule lives in `~/.atrack/rules.md`; every config AgentTrack touches is recorded so `atrack uninstall-rules` can undo it.
+
+| Agent | How it is tracked |
 |:---|:---|
-| **Gemini CLI** | [`gemini-cli-atrack.sh`](scripts/gemini-cli-atrack.sh) native watcher or [`gemiatrack.sh`](scripts/gemiatrack.sh) wrapper |
-| **GitHub Copilot** | [integrations/copilot.md](integrations/copilot.md) |
-| **Cursor IDE** | [integrations/cursor.md](integrations/cursor.md) *(manual: paste into Cursor's "Rules for AI")* |
-| **Cline (VS Code)** | [integrations/cline.md](integrations/cline.md) *(auto-configured by `atrack init`)* |
-| **Claude Code** | [integrations/claude-code.md](integrations/claude-code.md) |
-| **Aider** | [integrations/aider.md](integrations/aider.md) |
-| **Roo Code** | [integrations/roo-code.md](integrations/roo-code.md) |
-| **Windsurf** | [integrations/windsurf.md](integrations/windsurf.md) |
-| **Qwen Code** | [integrations/qwen-code.md](integrations/qwen-code.md) |
-| **Codex CLI** | [integrations/codex.md](integrations/codex.md) |
-| **Shell-GPT** | [integrations/sgpt.md](integrations/sgpt.md) |
-| **Open Interpreter** | [integrations/open-interpreter.md](integrations/open-interpreter.md) |
-| **Continue.dev** | [integrations/continue.md](integrations/continue.md) |
+| **Claude Code** | Watcher (`~/.claude/projects`) — [integrations/claude-code.md](integrations/claude-code.md) |
+| **Codex CLI** | Watcher (`~/.codex/sessions`) — [integrations/codex.md](integrations/codex.md) |
+| **Gemini CLI / Antigravity** | Watcher (`~/.gemini/tmp`, `~/.gemini/antigravity-cli/brain`) — [integrations/gemini.md](integrations/gemini.md), [integrations/antigravity.md](integrations/antigravity.md) |
+| **GitHub Copilot** | Watcher (VS Code chat sessions, `~/.copilot/session-state`) and shell hooks for `copilot` / `gh copilot` — [integrations/copilot.md](integrations/copilot.md) |
+| **Aider** | Watcher (`.aider.chat.history.md`) — [integrations/aider.md](integrations/aider.md) |
+| **Cline / Roo Code** | Rule, added by `atrack init` — [integrations/cline.md](integrations/cline.md), [integrations/roo-code.md](integrations/roo-code.md) |
+| **Windsurf** | Rule, added by `atrack init` — [integrations/windsurf.md](integrations/windsurf.md) |
+| **Continue.dev** | Rule, added by `atrack init` — [integrations/continue.md](integrations/continue.md) |
+| **Shell-GPT** | Rule as an `atrack` role, added by `atrack init` — [integrations/sgpt.md](integrations/sgpt.md) |
+| **Cursor IDE** | Rule, pasted manually into Cursor's "Rules for AI" — [integrations/cursor.md](integrations/cursor.md) |
+| **Open Interpreter** | Rule in a profile you create — [integrations/open-interpreter.md](integrations/open-interpreter.md) |
+| **Qwen Code** | Rule in `QWEN.md` — [integrations/qwen-code.md](integrations/qwen-code.md) |
 
 ---
 

@@ -4,21 +4,24 @@ This directory contains integration guides and rule files to help various AI cod
 
 ## Supported Integrations
 
-| AI Assistant / CLI | Configuration Method | Guide / Usage |
+Tools with readable session files are tracked by **background watchers** (`atrack autostart install`); nothing is configured inside the tool. The others use a **logging rule** that asks the assistant to run `atrack auto` after each reply. Don't use both for the same tool: it logs every turn twice.
+
+| AI Assistant / CLI | Tracked by | Guide |
 | :--- | :--- | :--- |
-| **Gemini CLI** | Native (`GEMINI.md`) | Built-in via project root rules |
-| **Cursor IDE** | Workspace Rules (`.cursorrules`) | [cursor.md](cursor.md) |
-| **Cline (VS Code)** | Custom Instructions (`.clinerules`) | [cline.md](cline.md) |
-| **GitHub Copilot CLI** | Shell Aliases / Manual | [copilot.md](copilot.md) |
-| **Aider** | Project Conventions (`.aider.rules.md`) | [aider.md](aider.md) |
-| **Open Interpreter** | Custom Profile (`atrack.yaml`) | [open-interpreter.md](open-interpreter.md) |
-| **Shell-GPT (sgpt)** | Custom Roles | [sgpt.md](sgpt.md) |
-| **Claude Code** | Project Instructions (`CLAUDE.md`) | [claude-code.md](claude-code.md) |
-| **Qwen Code CLI** | Custom System Prompts (`QWEN.md`) | [qwen-code.md](qwen-code.md) |
-| **Codex CLI** | Project Instructions (`AGENTS.md`) | [codex.md](codex.md) |
-| **Roo Code** | Workspace Rules (`.roorules` or `.roo/rules/`) | [roo-code.md](roo-code.md) |
-| **Windsurf Editor** | Workspace Rules (`.windsurfrules` or `.windsurf/rules/`) | [windsurf.md](windsurf.md) |
-| **Continue.dev** | `config.json` System Messages | [continue.md](continue.md) |
+| **Claude Code** | Watcher | [claude-code.md](claude-code.md) |
+| **Codex CLI** | Watcher | [codex.md](codex.md) |
+| **Gemini CLI** | Watcher | [gemini.md](gemini.md) |
+| **Antigravity (agy)** | Watcher | [antigravity.md](antigravity.md) |
+| **GitHub Copilot** (VS Code, CLI) | Watcher + shell hooks | [copilot.md](copilot.md) |
+| **Aider** | Watcher | [aider.md](aider.md) |
+| **Cline (VS Code)** | Rule (`atrack init`) | [cline.md](cline.md) |
+| **Roo Code** | Rule (`atrack init`) | [roo-code.md](roo-code.md) |
+| **Windsurf Editor** | Rule (`atrack init`) | [windsurf.md](windsurf.md) |
+| **Continue.dev** | Rule (`atrack init`) | [continue.md](continue.md) |
+| **Shell-GPT (sgpt)** | Rule as a role (`atrack init`) | [sgpt.md](sgpt.md) |
+| **Cursor IDE** | Rule, pasted manually | [cursor.md](cursor.md) |
+| **Open Interpreter** | Rule in your own profile | [open-interpreter.md](open-interpreter.md) |
+| **Qwen Code CLI** | Rule in `QWEN.md` | [qwen-code.md](qwen-code.md) |
 
 ---
 
@@ -31,12 +34,14 @@ To integrate a new AI agent, we simply inject a strict behavioral rule into its 
 ```markdown
 # AgentTrack Auto-Logging
 At the end of every interaction, you MUST run the following command to log the activity:
-`atrack auto "<user_question>" "<ai_summary>" "<model_name>" 0 0`
+`atrack auto '<user_question>' '<ai_summary>' '<model_name>' 0 0`
+
+- Keep each value inside single quotes and remove any single quote (') from the values.
 ```
 
 ## Adding a New Integration
 
-If you use an AI tool that is not listed here (e.g., Aider, ChatGPT via a custom wrapper, etc.):
+If you use an AI tool that is not listed here (e.g., ChatGPT via a custom wrapper):
 1. Identify how that tool ingests local project rules (e.g., `.aider.conf.yml`, `.prompt` files).
 2. Add the tracking rule block shown above into that configuration file.
 3. Create a new markdown file in this `integrations/` folder (e.g., `aider.md`) documenting the setup process.
