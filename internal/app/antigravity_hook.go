@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -38,7 +39,7 @@ func AntigravityHookLogPath() string {
 var (
 	hookMu       sync.Mutex
 	hookCache    map[string]AntigravityHookUsage
-	hookCacheMod int64 // mtime (unix) the cache was built from
+	hookCacheKey string // path, size and mtime the cache was built from
 )
 
 // LookupAntigravityHookUsage returns recovered billed usage for a session id
@@ -56,9 +57,10 @@ func LookupAntigravityHookUsage(sessionID string) (AntigravityHookUsage, bool) {
 	}
 	hookMu.Lock()
 	defer hookMu.Unlock()
-	if hookCache == nil || fi.ModTime().Unix() != hookCacheMod {
+	key := fmt.Sprintf("%s|%d|%d", path, fi.Size(), fi.ModTime().UnixNano())
+	if hookCache == nil || key != hookCacheKey {
 		hookCache = parseAntigravityHookLog(path)
-		hookCacheMod = fi.ModTime().Unix()
+		hookCacheKey = key
 	}
 	u, ok := hookCache[sessionID]
 	return u, ok && (u.InputTokens > 0 || u.OutputTokens > 0)
@@ -110,4 +112,84 @@ func parseAntigravityHookLog(path string) map[string]AntigravityHookUsage {
 		out[l.SessionID] = agg
 	}
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// Per-turn attribution
+//
+// The capture log has no timestamps, so usage cannot be matched to individual
+// turns. Instead the watcher keeps a per-session baseline of the usage already
+// written to the log and attributes only the growth since then to the turns it
+// logs next. Summed over a session this equals the hook total exactly, rather
+// than the total being stamped onto every turn.
+// ---------------------------------------------------------------------------
+
+func agyBaselinePath(stateDir, stateKey string) string {
+	return filepath.Join(stateDir, stateKey+".hookbase")
+}
+
+func loadAgyBaseline(stateDir, stateKey string) (AntigravityHookUsage, bool) {
+	var u AntigravityHookUsage
+	data, err := os.ReadFile(agyBaselinePath(stateDir, stateKey))
+	if err != nil || json.Unmarshal(data, &u) != nil {
+		return AntigravityHookUsage{}, false
+	}
+	return u, true
+}
+
+func saveAgyBaseline(stateDir, stateKey string, u AntigravityHookUsage) {
+	if data, err := json.Marshal(u); err == nil {
+		_ = os.WriteFile(agyBaselinePath(stateDir, stateKey), data, 0600)
+	}
+}
+
+// markAgyHookBaseline records a session's current hook total as already
+// accounted for. Called when a session's history is primed (skipped), so its
+// past usage is not attributed to the next new turn.
+func markAgyHookBaseline(stateDir, stateKey, sessionUUID string) {
+	if cur, ok := LookupAntigravityHookUsage(sessionUUID); ok {
+		saveAgyBaseline(stateDir, stateKey, cur)
+	}
+}
+
+// takeAgyHookDelta returns the hook usage not yet attributed to any logged
+// turn and advances the baseline. ok is false when there is nothing new.
+//
+// alreadyLogged is the number of turns logged for the session before this
+// call. A session that already has logged turns but no baseline predates
+// per-turn attribution; its past usage was already written (inflated) by older
+// versions, so the current total becomes the baseline and nothing is returned.
+func takeAgyHookDelta(stateDir, stateKey, sessionUUID string, alreadyLogged int) (AntigravityHookUsage, bool) {
+	cur, ok := LookupAntigravityHookUsage(sessionUUID)
+	if !ok {
+		return AntigravityHookUsage{}, false
+	}
+	base, hasBase := loadAgyBaseline(stateDir, stateKey)
+	if !hasBase && alreadyLogged > 0 {
+		saveAgyBaseline(stateDir, stateKey, cur)
+		return AntigravityHookUsage{}, false
+	}
+
+	delta := AntigravityHookUsage{
+		InputTokens:     cur.InputTokens - base.InputTokens,
+		OutputTokens:    cur.OutputTokens - base.OutputTokens,
+		CacheReadTokens: cur.CacheReadTokens - base.CacheReadTokens,
+	}
+	if delta.InputTokens < 0 || delta.OutputTokens < 0 || delta.CacheReadTokens < 0 {
+		// The capture log shrank (rotated or truncated): count from zero again.
+		delta = cur
+	}
+	if delta.InputTokens == 0 && delta.OutputTokens == 0 && delta.CacheReadTokens == 0 {
+		return AntigravityHookUsage{}, false
+	}
+	saveAgyBaseline(stateDir, stateKey, cur)
+	return delta, true
+}
+
+// agyBrainSessionID returns the Antigravity conversation UUID for a transcript
+// at <brain>/<uuid>/.system_generated/logs/transcript.jsonl. The hook's
+// session_id equals that directory name. For other paths it returns a name
+// that matches no hook session.
+func agyBrainSessionID(transcriptPath string) string {
+	return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(transcriptPath))))
 }
