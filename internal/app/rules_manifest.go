@@ -1,11 +1,14 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 )
 
 // The single source of truth for the logging rule is ~/.atrack/rules.md. To keep
@@ -18,27 +21,66 @@ type ruleInstall struct {
 	Kind string `json:"kind"` // file | json_key | claude_config | yaml_message
 	Path string `json:"path,omitempty"`
 	Key  string `json:"key,omitempty"`
+	// SHA256 of a created file's content, so uninstall can tell whether the
+	// user has edited it since. Empty for entries from older versions.
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 func manifestPath() string { return filepath.Join(getAppDir(), "installed_rules.json") }
 
-// resetInstalledManifest clears the record at the start of an init run so the
-// manifest always reflects the most recent configuration.
-func resetInstalledManifest() { _ = os.Remove(manifestPath()) }
-
 func loadInstalledRules() []ruleInstall {
 	var m []ruleInstall
-	if data, err := os.ReadFile(manifestPath()); err == nil {
-		_ = json.Unmarshal(data, &m)
+	data, err := os.ReadFile(manifestPath())
+	if err != nil {
+		return nil
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		// Keep the damaged record for the user instead of letting the next
+		// recordRule silently replace it and forget every earlier install.
+		backup := uniqueBackupPath(manifestPath())
+		if os.Rename(manifestPath(), backup) == nil {
+			fmt.Printf("⚠️  %s was unreadable (%v); moved it to %s.\n", manifestPath(), err, backup)
+			fmt.Println("   Injections it recorded must be removed by hand; see that file.")
+		}
+		return nil
 	}
 	return m
 }
 
-// recordRule appends one reversible install entry to the manifest.
+// manifestHas reports whether an install is already recorded.
+func manifestHas(tool, kind, path, key string) bool {
+	for _, e := range loadInstalledRules() {
+		if e.Tool == tool && e.Kind == kind && e.Path == path && e.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// recordRule adds one reversible install entry to the manifest. Entries are
+// kept across `atrack init` runs (a re-run must not forget what an earlier
+// run injected) and recorded once.
 func recordRule(tool, kind, path, key string) {
-	m := append(loadInstalledRules(), ruleInstall{Tool: tool, Kind: kind, Path: path, Key: key})
+	saveRuleInstall(ruleInstall{Tool: tool, Kind: kind, Path: path, Key: key})
+}
+
+// recordRuleFile records a created file together with its content hash.
+func recordRuleFile(tool, path string, content []byte) {
+	saveRuleInstall(ruleInstall{Tool: tool, Kind: "file", Path: path, SHA256: sha256Hex(content)})
+}
+
+func saveRuleInstall(r ruleInstall) {
+	if manifestHas(r.Tool, r.Kind, r.Path, r.Key) {
+		return
+	}
+	m := append(loadInstalledRules(), r)
 	if data, err := json.MarshalIndent(m, "", "  "); err == nil {
-		_ = os.WriteFile(manifestPath(), data, 0644)
+		_ = os.WriteFile(manifestPath(), data, 0600)
 	}
 }
 
@@ -54,6 +96,13 @@ func uninstallRules() {
 	for _, e := range m {
 		switch e.Kind {
 		case "file":
+			if e.SHA256 != "" {
+				if data, err := os.ReadFile(e.Path); err == nil && sha256Hex(data) != e.SHA256 {
+					fmt.Printf("✋ [%s] %s was edited after AgentTrack created it; left in place, delete it yourself if you no longer need it\n", e.Tool, e.Path)
+					manual++
+					continue
+				}
+			}
 			if err := os.Remove(e.Path); err == nil {
 				fmt.Printf("🧹 [%s] removed %s\n", e.Tool, e.Path)
 				removed++
@@ -91,4 +140,17 @@ func uninstallRules() {
 		fmt.Printf(", %d need a manual edit (shown above)", manual)
 	}
 	fmt.Printf(".\nThe single source of truth remains at %s\n", filepath.Join(getAppDir(), "rules.md"))
+}
+
+// uniqueBackupPath returns <path>.corrupt-<timestamp>[-n] that does not exist
+// yet, so a second corrupt manifest never overwrites an earlier backup.
+func uniqueBackupPath(path string) string {
+	base := fmt.Sprintf("%s.corrupt-%s", path, time.Now().Format("20060102-150405"))
+	candidate := base
+	for i := 1; ; i++ {
+		if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+			return candidate
+		}
+		candidate = fmt.Sprintf("%s-%d", base, i)
+	}
 }
