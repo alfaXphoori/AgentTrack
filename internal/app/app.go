@@ -1642,7 +1642,7 @@ func writeRuleFile(tool, path string, data []byte) {
 		return
 	}
 	fmt.Printf("✅ [%s] Created %s\n", tool, path)
-	recordRule(tool, "file", path, "")
+	recordRuleFile(tool, path, data)
 }
 
 // injectJSONKey sets key in an existing JSON config if it is not set yet,
@@ -1768,7 +1768,7 @@ On every chat turn, you MUST execute this shell command to log the activity:
 	appDir := getAppDir()
 	rulesFile := filepath.Join(appDir, "rules.md")
 
-	err = os.WriteFile(rulesFile, []byte(ruleContent), 0644)
+	err = os.WriteFile(rulesFile, []byte(ruleContent), 0600)
 	if err != nil {
 		fmt.Printf("❌ Error creating global rules file: %v\n", err)
 		return

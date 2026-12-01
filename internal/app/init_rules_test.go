@@ -199,3 +199,64 @@ func permOf(t *testing.T, p string) os.FileMode {
 	}
 	return info.Mode().Perm()
 }
+
+// uninstall-rules must not delete a created file the user has since edited;
+// entries from older versions (no hash) keep the old behaviour.
+func TestUninstallKeepsUserEditedFiles(t *testing.T) {
+	home, _ := setupInitHome(t)
+	captureOutput(t, initRules)
+	windsurf := filepath.Join(home, ".windsurfrules")
+	if err := os.WriteFile(windsurf, []byte("my own rules\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(home, "legacy-rule.md")
+	if err := os.WriteFile(legacy, []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	recordRule("Old Tool", "file", legacy, "")
+
+	out := captureOutput(t, uninstallRules)
+	if data, err := os.ReadFile(windsurf); err != nil || string(data) != "my own rules\n" {
+		t.Fatalf("user-edited .windsurfrules was removed or changed (err=%v)", err)
+	}
+	if !strings.Contains(out, "was edited after AgentTrack created it") {
+		t.Fatalf("no notice for the kept file:\n%s", out)
+	}
+	if exists(legacy) {
+		t.Fatal("legacy entry without a hash was not removed")
+	}
+	if exists(filepath.Join(home, ".config", "shell_gpt", "roles", "atrack.json")) {
+		t.Fatal("unedited created file was not removed")
+	}
+}
+
+func TestCorruptManifestIsBackedUp(t *testing.T) {
+	setupInitHome(t)
+	if err := os.WriteFile(manifestPath(), []byte("{corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := captureOutput(t, initRules)
+	if !strings.Contains(out, "was unreadable") {
+		t.Fatalf("no warning about the corrupt manifest:\n%s", out)
+	}
+	backups, _ := filepath.Glob(manifestPath() + ".corrupt-*")
+	if len(backups) != 1 {
+		t.Fatalf("backups = %v, want 1", backups)
+	}
+	if data, _ := os.ReadFile(backups[0]); string(data) != "{corrupt" {
+		t.Fatalf("backup content = %q", data)
+	}
+	if len(loadInstalledRules()) == 0 {
+		t.Fatal("init did not record its installs after the backup")
+	}
+}
+
+func TestInitWritesPrivateFiles(t *testing.T) {
+	setupInitHome(t)
+	captureOutput(t, initRules)
+	for _, p := range []string{filepath.Join(appDir, "rules.md"), manifestPath()} {
+		if got := permOf(t, p); got != 0600 {
+			t.Errorf("%s mode %o, want 600", filepath.Base(p), got)
+		}
+	}
+}
