@@ -12,17 +12,21 @@ jobs:
   goreleaser:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           
       - run: git fetch --force --tags
       
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: 'stable'
-          
+          go-version-file: go.mod
+
+      # Never publish a tag whose tests fail.
+      - name: Test
+        run: go test -count=1 ./...
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v5
         with:
