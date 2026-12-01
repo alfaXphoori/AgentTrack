@@ -150,16 +150,17 @@ func TestInjectJSONKeyLeavesNonJSONAlone(t *testing.T) {
 	requireUnix(t)
 	isolateHome(t)
 	p := filepath.Join(t.TempDir(), "config.json")
-	orig := "// comment\n{\"a\": 1,}\n"
-	if err := os.WriteFile(p, []byte(orig), 0644); err != nil {
-		t.Fatal(err)
-	}
-	captureOutput(t, func() { injectJSONKey("X", p, "k", "v") })
-	if data, _ := os.ReadFile(p); string(data) != orig {
-		t.Fatalf("non-JSON config was rewritten:\n%s", data)
-	}
-	if len(loadInstalledRules()) != 0 {
-		t.Fatal("recorded an install that did not happen")
+	for _, orig := range []string{"// comment\n{\"a\": 1,}\n", "null", "null\n", "[]", "\"x\"", ""} {
+		if err := os.WriteFile(p, []byte(orig), 0644); err != nil {
+			t.Fatal(err)
+		}
+		captureOutput(t, func() { injectJSONKey("X", p, "k", "v") }) // must not panic
+		if data, _ := os.ReadFile(p); string(data) != orig {
+			t.Fatalf("config %q was rewritten:\n%s", orig, data)
+		}
+		if len(loadInstalledRules()) != 0 {
+			t.Fatalf("recorded an install that did not happen for %q", orig)
+		}
 	}
 }
 

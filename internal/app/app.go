@@ -1653,8 +1653,9 @@ func injectJSONKey(tool, path, key string, value interface{}) {
 		return // tool not installed
 	}
 	var cfg map[string]interface{}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		fmt.Printf("⚠️  [%s] %s is not plain JSON; add the rule manually.\n", tool, path)
+	if err := json.Unmarshal(data, &cfg); err != nil || cfg == nil {
+		// cfg is nil for a file containing just `null`.
+		fmt.Printf("⚠️  [%s] %s is not a plain JSON object; add the rule manually.\n", tool, path)
 		return
 	}
 	if _, ok := cfg[key]; ok {
