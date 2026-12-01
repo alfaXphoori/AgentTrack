@@ -108,11 +108,6 @@ func (s runSpec) display() string {
 	return strings.Join(parts, " ")
 }
 
-// shellQuote single-quotes s for POSIX shells.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // executeRun runs the spec exactly once, preferring a PTY and falling back to
 // plain pipes only when the PTY could not be started.
 func executeRun(spec runSpec, out io.Writer) error {
