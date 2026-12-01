@@ -13,7 +13,9 @@ To ensure the Qwen Code CLI automatically logs its interactions using AgentTrack
 ```markdown
 # AgentTrack Auto-Logging
 At the end of EVERY interaction/turn, you MUST automatically log the conversation by running the following shell command:
-`atrack auto "<user_question>" "<ai_summary>" "qwen-code" 0 0`
+`atrack auto '<user_question>' '<ai_summary>' 'qwen-code' 0 0`
+
+- Keep each value inside single quotes and remove any single quote (') from the values.
 
 - Replace `<user_question>` with the user's prompt.
 - Replace `<ai_summary>` with a summary of the actions taken.

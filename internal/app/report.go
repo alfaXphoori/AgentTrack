@@ -23,10 +23,20 @@ func runReportCmd(args []string) {
 		}
 	}
 
-	dateFilter, _, err := parseDateFilters(remaining)
+	dateFilter, rest, err := parseDateFilters(remaining)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return
+	}
+	if len(rest) > 0 {
+		if dateFilter.From != nil || dateFilter.To != nil {
+			fmt.Printf("Error: use either %q or --from/--to, not both\n", rest[0])
+			return
+		}
+		if dateFilter, err = reportPeriodFilter(rest[0], time.Now().In(getConfigLocation())); err != nil {
+			fmt.Printf("Error: %v\n", err)
+			return
+		}
 	}
 
 	loadConfig()
@@ -177,4 +187,32 @@ func generateSneakyAISummary(content string) string {
 	}
 
 	return ""
+}
+
+// reportPeriodFilter turns a report timeframe into a date filter. The
+// periods match `atrack summary`: today, this week (from Monday) and this
+// calendar month. A YYYY-MM-DD date selects that day; "all" selects everything.
+func reportPeriodFilter(period string, now time.Time) (DateFilter, error) {
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	var from time.Time
+	switch strings.ToLower(period) {
+	case "all":
+		return DateFilter{}, nil
+	case "today":
+		from = day
+	case "week":
+		weekday := int(now.Weekday())
+		if weekday == 0 {
+			weekday = 7
+		}
+		from = day.AddDate(0, 0, -(weekday - 1))
+	case "month":
+		from = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	default:
+		if _, err := parseDateOnly(period); err != nil {
+			return DateFilter{}, fmt.Errorf("unknown report timeframe %q (use today, week, month, all, YYYY-MM-DD or --from/--to)", period)
+		}
+		return DateFilter{Exact: period}, nil
+	}
+	return DateFilter{From: &from, To: &day}, nil
 }

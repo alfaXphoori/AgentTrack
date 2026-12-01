@@ -1,29 +1,23 @@
 # Aider Integration for AgentTrack
 
-Aider is a popular AI pair programming tool in the terminal. To ensure Aider automatically logs its interactions using AgentTrack, you can define project-specific conventions.
+[Aider](https://aider.chat) is an AI pair-programming tool for the terminal.
 
 ## Setup
 
-1. Create a file named `.aider.rules.md` (or similar) in your project root with the following content:
-
-```markdown
-# AgentTrack Auto-Logging
-At the end of EVERY interaction, you MUST run the following command in the terminal to log your activity:
-`atrack auto "<user_question>" "<ai_summary>" "aider" 0 0`
-
-- Replace `<user_question>` with the user's prompt.
-- Replace `<ai_summary>` with a brief summary of what you did.
-```
-
-2. When launching Aider, instruct it to read these rules using the `--read` flag:
+Aider is tracked by AgentTrack's **background watcher**, which reads the `.aider.chat.history.md` file Aider keeps in each project:
 
 ```bash
-aider --read .aider.rules.md
+atrack autostart install
 ```
 
-Alternatively, you can add this to your `.aider.conf.yml` in the project root:
+The watcher checks the projects AgentTrack already knows about (directories that appear in your logs) every few seconds. A project you have never used with AgentTrack before is picked up after its first logged entry, for example `atrack log "start"` run inside that project.
 
-```yaml
-read:
-  - .aider.rules.md
+## Do not change `.aider.conf.yml`
+
+Older AgentTrack versions wrote a `message:` key into `~/.aider.conf.yml`. In Aider that option sends the message and **exits**, so Aider stopped working interactively. Current `atrack init` no longer touches Aider. If an older version did, run:
+
+```bash
+atrack uninstall-rules
 ```
+
+and delete the AgentTrack `message:` block from `~/.aider.conf.yml` (the command tells you when it has to be done by hand).

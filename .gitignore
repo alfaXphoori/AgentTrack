@@ -13,3 +13,4 @@ error.log
 .DS_Store
 dist/
 scopus-publication/
+atrack_report_*.md

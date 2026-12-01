@@ -1398,14 +1398,6 @@ func resetAppData(skipConfirm bool) {
 	fmt.Println("AgentTrack has been reset (logs deleted, config restored to defaults).")
 }
 
-func removeManagedBlocks(content string, block string) (string, bool) {
-	updated := strings.ReplaceAll(content, "\n"+block+"\n", "\n")
-	updated = strings.ReplaceAll(updated, "\n"+block, "")
-	updated = strings.ReplaceAll(updated, block+"\n", "")
-	updated = strings.ReplaceAll(updated, block, "")
-	return updated, updated != content
-}
-
 func installHooks() {
 	home, _ := os.UserHomeDir()
 	if home == "" {
@@ -2248,6 +2240,10 @@ func showConfigHelp() {
 	fmt.Println("  pricing.currency")
 	fmt.Println("  pricing.<model>.input_per_1k")
 	fmt.Println("  pricing.<model>.output_per_1k")
+	fmt.Println("  budget.enabled (true/false)")
+	fmt.Println("  budget.max_monthly_cost")
+	fmt.Println("  budget.alert_threshold (0-1, share of the budget that triggers a warning)")
+	fmt.Println("  budget.waste_threshold_tokens")
 }
 
 func parseBool(value string) (bool, error) {
@@ -2324,6 +2320,14 @@ func getConfigValue(key string) (string, error) {
 		return config.Storage.LogFilePrefix, nil
 	case "pricing.currency":
 		return config.Pricing.Currency, nil
+	case "budget.enabled":
+		return strconv.FormatBool(config.Budget.Enabled), nil
+	case "budget.max_monthly_cost":
+		return strconv.FormatFloat(config.Budget.MaxMonthlyCost, 'f', -1, 64), nil
+	case "budget.alert_threshold":
+		return strconv.FormatFloat(config.Budget.AlertThreshold, 'f', -1, 64), nil
+	case "budget.waste_threshold_tokens":
+		return strconv.Itoa(config.Budget.WasteThresholdTokens), nil
 	default:
 		return "", fmt.Errorf("unknown config key: %s", key)
 	}

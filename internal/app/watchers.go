@@ -1224,15 +1224,6 @@ func watchGemini() {
 	}
 }
 
-func countAiderPairs(filePath string) int {
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		return 0
-	}
-	content := string(data)
-	return strings.Count(content, "> ASSISTANT:")
-}
-
 func processAiderFile(filePath string, stateDir string, workspace string) {
 	stateFile := filepath.Join(stateDir, fmt.Sprintf("%x.logged", filePath))
 
