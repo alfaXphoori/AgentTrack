@@ -13,6 +13,37 @@ func codexTokenCount(in, cached, out int) string {
 		in, cached, out, in+out)
 }
 
+// codexTurnsIn parses a whole rollout and returns the turns the old watcher
+// would have counted (finished, with content).
+func codexTurnsIn(t *testing.T, path string) []sourceTurn {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	res, err := parseCodexTurns(f, 0, nil, "sess")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []sourceTurn
+	for _, tr := range res.Turns {
+		if tr.Legacy {
+			out = append(out, tr)
+		}
+	}
+	return out
+}
+
+type codexTok struct {
+	in, cache, out int
+	estimated      bool
+}
+
+func codexTokOf(e LogEntry) codexTok {
+	return codexTok{e.TokensIn, e.CacheTokens, e.TokensOut, e.IsEstimated}
+}
+
 func codexEvent(typ, msg string) string {
 	return fmt.Sprintf(`{"type":"event_msg","payload":{"type":%q,"message":%q}}`, typ, msg)
 }
@@ -45,39 +76,32 @@ func TestParseCodexTurnsUsesPerTurnUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	turns, err := parseCodexTurns(path, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	turns := codexTurnsIn(t, path)
 	if len(turns) != 3 {
 		t.Fatalf("got %d turns, want 3", len(turns))
 	}
-	want := []struct {
-		usage    codexUsage
-		hasUsage bool
-	}{
-		{codexUsage{input: 1000, cached: 200, output: 50}, true},
-		{codexUsage{input: 3000, cached: 1300, output: 70}, true},
-		{codexUsage{}, false},
+	want := []codexTok{
+		{800, 200, 50, false},
+		{1700, 1300, 70, false},
+		{0, 0, 0, true}, // no token_count: estimated from the question
 	}
 	for i, w := range want {
-		if turns[i].usage != w.usage || turns[i].hasUsage != w.hasUsage {
-			t.Errorf("turn %d (%s): usage=%+v has=%v, want %+v has=%v",
-				i+1, turns[i].question, turns[i].usage, turns[i].hasUsage, w.usage, w.hasUsage)
+		got := codexTokOf(turns[i].Entry)
+		if w.estimated {
+			got.in = 0
+		}
+		if got != w {
+			t.Errorf("turn %d (%s): %+v, want %+v", i+1, turns[i].Entry.Question, got, w)
 		}
 	}
-	if turns[0].model != "gpt-5-codex" {
-		t.Errorf("model = %q", turns[0].model)
+	if turns[0].Entry.Model != "gpt-5-codex" {
+		t.Errorf("model = %q", turns[0].Entry.Model)
 	}
 }
 
 func TestProcessCodexFileLogsBilledUsage(t *testing.T) {
 	home := isolateHome(t)
 	loadConfig()
-	state := filepath.Join(home, "codex_state")
-	if err := os.MkdirAll(state, 0755); err != nil {
-		t.Fatal(err)
-	}
 	path := filepath.Join(home, "rollout.jsonl")
 	lines := []string{
 		codexEvent("user_message", "q1"),
@@ -93,7 +117,7 @@ func TestProcessCodexFileLogsBilledUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	processCodexFile(path, "sess", state)
+	codexSource().process(path)
 
 	logs := getLogsFromAllFiles()
 	if len(logs) != 2 {
@@ -126,15 +150,12 @@ func TestParseCodexTurnsCountMatchesLegacyRule(t *testing.T) {
 		codexEvent("user_message", "q2"), codexTokenCount(1000, 0, 50), codexEvent("task_complete", ""),
 		codexEvent("user_message", "q3"), codexEvent("agent_message", "a3"), codexTokenCount(1500, 0, 80), codexEvent("task_complete", ""),
 	)
-	turns, err := parseCodexTurns(p, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	turns := codexTurnsIn(t, p)
 	if len(turns) != 3 {
 		t.Fatalf("got %d turns, want 3 (answerless turn with token_count must count)", len(turns))
 	}
-	if turns[1].hasUsage || turns[2].usage != (codexUsage{input: 500, output: 30}) {
-		t.Fatalf("usage: q2=%+v/%v q3=%+v", turns[1].usage, turns[1].hasUsage, turns[2].usage)
+	if q2, q3 := codexTokOf(turns[1].Entry), codexTokOf(turns[2].Entry); !q2.estimated || q3 != (codexTok{500, 0, 30, false}) {
+		t.Fatalf("usage: q2=%+v q3=%+v", q2, q3)
 	}
 
 	// q2 has neither answer nor token_count: not counted, as before.
@@ -143,7 +164,7 @@ func TestParseCodexTurnsCountMatchesLegacyRule(t *testing.T) {
 		codexEvent("user_message", "q2"), codexEvent("task_complete", ""),
 		codexEvent("user_message", "q3"), codexEvent("agent_message", "a3"), codexEvent("task_complete", ""),
 	)
-	if turns, _ = parseCodexTurns(p, false); len(turns) != 2 {
+	if turns = codexTurnsIn(t, p); len(turns) != 2 {
 		t.Fatalf("got %d turns, want 2", len(turns))
 	}
 }
