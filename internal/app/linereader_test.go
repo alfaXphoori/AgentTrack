@@ -155,11 +155,7 @@ func TestParseCodexTurnsSurvivesHugeLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	turns, err := parseCodexTurns(path, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(turns) != 2 {
+	if turns := codexTurnsIn(t, path); len(turns) != 2 {
 		t.Fatalf("got %d turns, want 2", len(turns))
 	}
 }

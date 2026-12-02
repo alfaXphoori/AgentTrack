@@ -53,6 +53,9 @@ type watchState struct {
 	LegacyTurns int `json:"legacy_turns"`
 	// Emitted holds IDs of already-handled turns at or after Offset.
 	Emitted []string `json:"emitted,omitempty"`
+	// Carry is parser state at Offset that earlier lines established (for
+	// example a running usage total), handed back to Parse on the next pass.
+	Carry json.RawMessage `json:"carry,omitempty"`
 }
 
 func watchStatePath(tool, path string) string {
@@ -135,19 +138,28 @@ type sourceTurn struct {
 	Skip bool
 	// Legacy: the pre-v2 watcher counted this turn in its .logged number.
 	Legacy bool
-	Entry  LogEntry
+	// Carry is the parser state just before Start, needed to resume there.
+	Carry json.RawMessage
+	Entry LogEntry
+}
+
+// parsed is what a parser found from some offset on.
+type parsed struct {
+	Turns []sourceTurn
+	End   int64           // offset after the last complete line read
+	Carry json.RawMessage // parser state at End
 }
 
 func (t sourceTurn) emittable(idle bool) bool { return t.Done || (idle && t.Ready) }
 
 // appendSource drives a watcher for append-only session files (JSONL
-// transcripts). Parse must be pure: read f from offset `from` and return the
-// turns that start there or later, plus the offset after the last complete
-// line it read.
+// transcripts). Parse must be pure: read f from offset `from`, starting from
+// parser state carry (nil at offset 0), and return the turns that start there
+// or later.
 type appendSource struct {
 	Tool      string // state namespace, e.g. "claude"
 	IdleAfter time.Duration
-	Parse     func(f *os.File, from int64) (turns []sourceTurn, end int64, err error)
+	Parse     func(f *os.File, from int64, carry json.RawMessage) (parsed, error)
 
 	// Legacy .logged count for path, for one-time migration and so a
 	// downgrade keeps working. Either may be nil.
@@ -218,12 +230,12 @@ func (src appendSource) migrate(f *os.File, path string, n int) *watchState {
 	if n <= 0 {
 		return st
 	}
-	turns, _, err := src.Parse(f, 0)
+	res, err := src.Parse(f, 0, nil)
 	if err != nil {
 		return st
 	}
 	seen := 0
-	for _, t := range turns {
+	for _, t := range res.Turns {
 		if seen >= n {
 			break
 		}
@@ -238,10 +250,11 @@ func (src appendSource) migrate(f *os.File, path string, n int) *watchState {
 // advance parses from st.Offset, logs turns not yet handled (unless markOnly),
 // moves the offset past finished turns and saves the state.
 func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, idle, markOnly bool) {
-	turns, end, err := src.Parse(f, st.Offset)
+	res, err := src.Parse(f, st.Offset, st.Carry)
 	if err != nil {
 		return
 	}
+	turns := res.Turns
 	logf := src.Log
 	if logf == nil {
 		logf = addLog
@@ -259,10 +272,10 @@ func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, id
 
 	// The offset may pass every leading finished turn; the first unfinished
 	// one is re-read next time.
-	next, k := end, len(turns)
+	next, carry, k := res.End, res.Carry, len(turns)
 	for i, t := range turns {
 		if !t.Done {
-			next, k = t.Start, i
+			next, carry, k = t.Start, t.Carry, i
 			break
 		}
 	}
@@ -284,6 +297,7 @@ func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, id
 	st.Emitted = keep
 
 	st.Offset = next
+	st.Carry = carry
 	st.Size = info.Size()
 	st.ModTime = info.ModTime().UnixNano()
 	st.Idle = idle

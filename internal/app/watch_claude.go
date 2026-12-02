@@ -53,8 +53,9 @@ func claudeSource() appendSource {
 	return appendSource{
 		Tool:      "claude",
 		IdleAfter: 2 * time.Minute,
-		Parse: func(f *os.File, from int64) ([]sourceTurn, int64, error) {
-			return parseClaudeTurns(f, from, claudeSessionID(f.Name()))
+		Parse: func(f *os.File, from int64, _ json.RawMessage) (parsed, error) {
+			turns, end, err := parseClaudeTurns(f, from, claudeSessionID(f.Name()))
+			return parsed{Turns: turns, End: end}, err
 		},
 		LegacyCount: func(path string) (int, bool) {
 			return readLoggedCount(filepath.Join(legacyDir, claudeSessionID(path)+".logged"))

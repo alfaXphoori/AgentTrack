@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,10 +35,10 @@ func newFakeSource(t *testing.T) *fakeSource {
 	fs.src = appendSource{
 		Tool:      "fake",
 		IdleAfter: time.Minute,
-		Parse: func(f *os.File, from int64) ([]sourceTurn, int64, error) {
+		Parse: func(f *os.File, from int64, _ json.RawMessage) (parsed, error) {
 			fs.parses++
 			if _, err := f.Seek(from, 0); err != nil {
-				return nil, from, err
+				return parsed{}, err
 			}
 			lr := newLineReader(f, from, 0)
 			var turns []sourceTurn
@@ -58,7 +59,7 @@ func newFakeSource(t *testing.T) *fakeSource {
 					Entry:  LogEntry{Question: parts[2]},
 				})
 			}
-			return turns, lr.Offset(), lr.Err()
+			return parsed{Turns: turns, End: lr.Offset()}, lr.Err()
 		},
 		LegacyCount: func(p string) (int, bool) {
 			n, ok := fs.legacy[p]
