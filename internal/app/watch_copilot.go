@@ -1,0 +1,335 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/gofrs/flock"
+)
+
+// ---------------------------------------------------------------------------
+// VS Code Copilot Watcher
+//
+// VS Code keeps each chat session in workspaceStorage/<ws>/chatSessions/
+// <id>.jsonl as a mutation log of one JSON object: the first line holds the
+// whole session (kind 0) and later lines change it at a path k (kind 1 set,
+// kind 2 push onto an array, kind 3 delete). A line about requests[3] means
+// nothing without the lines before it, so the log is always replayed from the
+// start, and the positions this watcher hands the engine are request indices
+// instead of byte offsets.
+// ---------------------------------------------------------------------------
+
+const (
+	copilotLegacyStateName = "vscode_copilot_state"
+	copilotIdleAfter       = 2 * time.Minute
+)
+
+func copilotStoragePath(home string) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support", "Code", "User", "workspaceStorage")
+	case "windows":
+		appData := os.Getenv("APPDATA")
+		if appData == "" {
+			appData = filepath.Join(home, "AppData", "Roaming")
+		}
+		return filepath.Join(appData, "Code", "User", "workspaceStorage")
+	default:
+		return filepath.Join(home, ".config", "Code", "User", "workspaceStorage")
+	}
+}
+
+func copilotSessionFiles(home string) []string {
+	matches, _ := filepath.Glob(filepath.Join(copilotStoragePath(home), "*", "chatSessions", "*.jsonl"))
+	return matches
+}
+
+// replayMutationLog applies one mutation-log line to state and returns the
+// new state. Paths that do not exist are ignored.
+func replayMutationLog(state interface{}, rec map[string]interface{}) interface{} {
+	kind, ok := rec["kind"].(float64)
+	if !ok {
+		return state
+	}
+	if kind == 0 {
+		return rec["v"]
+	}
+	k, _ := rec["k"].([]interface{})
+	if len(k) == 0 {
+		return state
+	}
+	// Walk to the container that holds the last path element.
+	parent := state
+	for _, key := range k[:len(k)-1] {
+		parent = mutationChild(parent, key)
+		if parent == nil {
+			return state
+		}
+	}
+	last := k[len(k)-1]
+	switch kind {
+	case 1: // set
+		mutationSet(parent, last, rec["v"])
+	case 2: // push, after truncating the array to i when i is given
+		items, _ := rec["v"].([]interface{})
+		arr, _ := mutationChild(parent, last).([]interface{})
+		if i, ok := rec["i"].(float64); ok && int(i) >= 0 && int(i) <= len(arr) {
+			arr = arr[:int(i)]
+		}
+		mutationSet(parent, last, append(arr, items...))
+	case 3: // delete
+		if m, ok := parent.(map[string]interface{}); ok {
+			if s, ok := last.(string); ok {
+				delete(m, s)
+			}
+		}
+	}
+	return state
+}
+
+func mutationChild(node, key interface{}) interface{} {
+	switch n := node.(type) {
+	case map[string]interface{}:
+		if s, ok := key.(string); ok {
+			return n[s]
+		}
+	case []interface{}:
+		if f, ok := key.(float64); ok && int(f) >= 0 && int(f) < len(n) {
+			return n[int(f)]
+		}
+	}
+	return nil
+}
+
+func mutationSet(node, key, v interface{}) {
+	switch n := node.(type) {
+	case map[string]interface{}:
+		if s, ok := key.(string); ok {
+			n[s] = v
+		}
+	case []interface{}:
+		if f, ok := key.(float64); ok && int(f) >= 0 && int(f) < len(n) {
+			n[int(f)] = v
+		}
+	}
+}
+
+// copilotSession replays a whole chat session file.
+func copilotSession(f *os.File) (sessionID string, requests []map[string]interface{}, err error) {
+	if _, err := f.Seek(0, 0); err != nil {
+		return "", nil, err
+	}
+	lr := newLineReader(f, 0, 0)
+	var state interface{}
+	for {
+		line, _, complete, err := lr.Next()
+		if err != nil || !complete {
+			break // a half-written last line is read again next pass
+		}
+		var rec map[string]interface{}
+		if json.Unmarshal(line, &rec) != nil {
+			continue
+		}
+		state = replayMutationLog(state, rec)
+	}
+	session, _ := state.(map[string]interface{})
+	sessionID, _ = session["sessionId"].(string)
+	if sessionID == "" {
+		sessionID = strings.TrimSuffix(filepath.Base(f.Name()), ".jsonl")
+	}
+	reqs, _ := session["requests"].([]interface{})
+	for _, r := range reqs {
+		if m, ok := r.(map[string]interface{}); ok {
+			requests = append(requests, m)
+		} else {
+			requests = append(requests, map[string]interface{}{})
+		}
+	}
+	return sessionID, requests, lr.Err()
+}
+
+func extractCopilotResponse(responseList []interface{}) string {
+	var texts []string
+	for _, item := range responseList {
+		dict, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if val, ok := dict["value"].(string); ok {
+			texts = append(texts, val)
+		} else if val, ok := dict["content"].(string); ok {
+			texts = append(texts, val)
+		} else if c, ok := dict["content"].(map[string]interface{}); ok {
+			if val, ok := c["value"].(string); ok {
+				texts = append(texts, val)
+			}
+		} else if msg, ok := dict["message"].(map[string]interface{}); ok {
+			if text, ok := msg["text"].(string); ok && text != "" {
+				texts = append(texts, text)
+			}
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+// copilotRequestComplete reports whether VS Code marked the request's
+// response as finished: a result (set when the response ends, also on error),
+// a cancellation, or a model state other than pending (0).
+func copilotRequestComplete(req map[string]interface{}) bool {
+	if r, ok := req["result"]; ok && r != nil {
+		return true
+	}
+	if c, _ := req["isCanceled"].(bool); c {
+		return true
+	}
+	if ms, ok := req["modelState"].(map[string]interface{}); ok {
+		if v, ok := ms["value"].(float64); ok && v != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// parseCopilotTurns replays the session and returns its requests from index
+// from on. Every request counted in the pre-v2 watcher's number, so all are
+// Legacy. A request is Done once VS Code marked it complete or a later request
+// exists; it is Ready (loggable after idle) once it has response text.
+func parseCopilotTurns(f *os.File, from int64) (parsed, error) {
+	sessionID, requests, err := copilotSession(f)
+	if err != nil {
+		return parsed{}, err
+	}
+	var turns []sourceTurn
+	for i := int(max(from, 0)); i < len(requests); i++ {
+		req := requests[i]
+		prompt := ""
+		if msg, ok := req["message"].(map[string]interface{}); ok {
+			prompt, _ = msg["text"].(string)
+		}
+		model := "vscode-copilot"
+		if m, ok := req["modelId"].(string); ok && m != "" {
+			model = m
+		}
+		answer := ""
+		if resp, ok := req["response"].([]interface{}); ok {
+			answer = extractCopilotResponse(resp)
+		}
+		id, _ := req["requestId"].(string)
+		if id == "" {
+			id = fmt.Sprintf("#%d", i)
+		}
+		summary := answer
+		summary = clipUTF8(summary, 100)
+		turns = append(turns, sourceTurn{
+			ID:     id,
+			Start:  int64(i),
+			Done:   copilotRequestComplete(req) || i < len(requests)-1,
+			Ready:  answer != "",
+			Skip:   prompt == "",
+			Legacy: true,
+			Entry: LogEntry{
+				Category:    "AutoLog",
+				Question:    prompt,
+				Answer:      summary,
+				Model:       model,
+				TokensIn:    estimateTokens(prompt),
+				TokensOut:   estimateTokens(summary),
+				IsEstimated: true,
+				SessionID:   sessionID,
+				SourceID:    "vscode-copilot:" + sessionID + ":" + id,
+				Status:      "success",
+				Tags:        []string{"vscode-copilot", "auto"},
+			},
+		})
+	}
+	return parsed{Turns: turns, End: int64(len(requests))}, nil
+}
+
+// copilotSessionIDOf reads only the session ID, for the legacy state name.
+func copilotSessionIDOf(path string) string {
+	if f, err := os.Open(path); err == nil {
+		defer f.Close()
+		lr := newLineReader(f, 0, 0)
+		if line, _, complete, err := lr.Next(); err == nil && complete {
+			var rec struct {
+				Kind float64 `json:"kind"`
+				V    struct {
+					SessionID string `json:"sessionId"`
+				} `json:"v"`
+			}
+			if json.Unmarshal(line, &rec) == nil && rec.Kind == 0 && rec.V.SessionID != "" {
+				return rec.V.SessionID
+			}
+		}
+	}
+	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
+}
+
+func copilotSource() appendSource {
+	legacyDir := watcherStateDir(copilotLegacyStateName)
+	return appendSource{
+		Tool:      "vscode-copilot",
+		IdleAfter: copilotIdleAfter,
+		Parse: func(f *os.File, from int64, _ json.RawMessage) (parsed, error) {
+			return parseCopilotTurns(f, from)
+		},
+		LegacyCount: func(path string) (int, bool) {
+			return readLoggedCount(filepath.Join(legacyDir, copilotSessionIDOf(path)+".logged"))
+		},
+		SaveLegacyCount: func(path string, n int) {
+			saveLoggedCount(legacyDir, copilotSessionIDOf(path), n)
+		},
+		Log: logAutoTurn("VS Code Copilot"),
+	}
+}
+
+// saveLoggedCount writes a pre-v2 <session>.logged count.
+func saveLoggedCount(stateDir, sessionID string, n int) {
+	_ = os.MkdirAll(stateDir, privateDirPerm)
+	_ = os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", n)), privateFilePerm)
+}
+
+// logAutoTurn prices and writes one watcher entry.
+func logAutoTurn(label string) func(LogEntry) {
+	return func(entry LogEntry) {
+		loadConfig()
+		if cost, ok := calculateLogCost(entry); ok {
+			entry.Cost = cost
+		}
+		addLog(entry)
+		fmt.Printf("✅ Logged %s: %.50s...\n", label, entry.Question)
+	}
+}
+
+// primeCopilot marks existing VS Code chat history as handled.
+func primeCopilot(home string) {
+	src := copilotSource()
+	for _, f := range copilotSessionFiles(home) {
+		src.prime(f)
+	}
+}
+
+func watchCopilot() {
+	lockPath := filepath.Join(getAppDir(), "copilot_watcher.lock")
+	fileLock := flock.New(lockPath)
+	locked, err := fileLock.TryLock()
+	if err != nil || !locked {
+		return
+	}
+	defer fileLock.Unlock()
+
+	fmt.Println("🔍 Starting VS Code Copilot Watcher (Go Native)...")
+	homeDir, _ := os.UserHomeDir()
+	src := copilotSource()
+	for {
+		for _, f := range copilotSessionFiles(homeDir) {
+			src.process(f)
+		}
+		time.Sleep(5 * time.Second)
+	}
+}

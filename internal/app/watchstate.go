@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unicode/utf8"
 )
 
 // ---------------------------------------------------------------------------
@@ -350,4 +351,15 @@ func (src appendSource) legacy(path string) (int, bool) {
 		return 0, false
 	}
 	return src.LegacyCount(path)
+}
+
+// clipUTF8 shortens s to at most n bytes without splitting a UTF-8 character.
+func clipUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

@@ -187,9 +187,7 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 				break
 			}
 		}
-		if len(summary) > 150 {
-			summary = summary[:150]
-		}
+		summary = clipUTF8(summary, 150)
 		id := q.id
 		if id == "" {
 			id = fmt.Sprintf("@%d", start)
@@ -334,9 +332,7 @@ func logGeminiTurn(entry LogEntry) {
 	}
 	addLog(entry)
 	q := entry.Question
-	if len(q) > 60 {
-		q = q[:60]
-	}
+	q = clipUTF8(q, 60)
 	fmt.Printf("✅ [%s] [%.2fs] %s\n", entry.Model, entry.Duration, q)
 }
 
