@@ -21,9 +21,10 @@ import (
 // over distinct per-call current_usage records (the same summation AgentTrack
 // applies to Claude/Codex billed tokens).
 type AntigravityHookUsage struct {
-	InputTokens     int
-	OutputTokens    int
-	CacheReadTokens int
+	InputTokens      int
+	OutputTokens     int
+	CacheReadTokens  int
+	CacheWriteTokens int
 }
 
 // AntigravityHookLogPath returns the statusLine capture-log path.
@@ -106,7 +107,8 @@ func parseAntigravityHookLog(path string) map[string]AntigravityHookUsage {
 		agg := out[l.SessionID]
 		agg.InputTokens += u.InputTokens
 		agg.OutputTokens += u.OutputTokens
-		agg.CacheReadTokens += u.CacheReadInputTokens + u.CacheCreationInputTokens
+		agg.CacheReadTokens += u.CacheReadInputTokens
+		agg.CacheWriteTokens += u.CacheCreationInputTokens
 		out[l.SessionID] = agg
 	}
 	return out
@@ -126,17 +128,27 @@ func agyBaselinePath(stateDir, stateKey string) string {
 	return filepath.Join(stateDir, stateKey+".hookbase")
 }
 
-func loadAgyBaseline(stateDir, stateKey string) (AntigravityHookUsage, bool) {
-	var u AntigravityHookUsage
+// agyBaseline is the stored baseline. Version 0 (before v0.18) kept cache
+// reads and writes summed in CacheReadTokens.
+type agyBaseline struct {
+	AntigravityHookUsage
+	Version int `json:"v,omitempty"`
+}
+
+const agyBaselineVersion = 2
+
+func loadAgyBaseline(stateDir, stateKey string) (agyBaseline, bool) {
+	var b agyBaseline
 	data, err := os.ReadFile(agyBaselinePath(stateDir, stateKey))
-	if err != nil || json.Unmarshal(data, &u) != nil {
-		return AntigravityHookUsage{}, false
+	if err != nil || json.Unmarshal(data, &b) != nil {
+		return agyBaseline{}, false
 	}
-	return u, true
+	return b, true
 }
 
 func saveAgyBaseline(stateDir, stateKey string, u AntigravityHookUsage) {
-	if data, err := json.Marshal(u); err == nil {
+	b := agyBaseline{AntigravityHookUsage: u, Version: agyBaselineVersion}
+	if data, err := json.Marshal(b); err == nil {
 		_ = os.WriteFile(agyBaselinePath(stateDir, stateKey), data, 0600)
 	}
 }
@@ -169,15 +181,22 @@ func takeAgyHookDelta(stateDir, stateKey, sessionUUID string, alreadyLogged int)
 	}
 
 	delta := AntigravityHookUsage{
-		InputTokens:     cur.InputTokens - base.InputTokens,
-		OutputTokens:    cur.OutputTokens - base.OutputTokens,
-		CacheReadTokens: cur.CacheReadTokens - base.CacheReadTokens,
+		InputTokens:      cur.InputTokens - base.InputTokens,
+		OutputTokens:     cur.OutputTokens - base.OutputTokens,
+		CacheReadTokens:  cur.CacheReadTokens - base.CacheReadTokens,
+		CacheWriteTokens: cur.CacheWriteTokens - base.CacheWriteTokens,
 	}
-	if delta.InputTokens < 0 || delta.OutputTokens < 0 || delta.CacheReadTokens < 0 {
+	if hasBase && base.Version < agyBaselineVersion {
+		// An older baseline summed cache reads and writes; compare the sums
+		// once, and report them as reads as that version did.
+		delta.CacheReadTokens = cur.CacheReadTokens + cur.CacheWriteTokens - base.CacheReadTokens
+		delta.CacheWriteTokens = 0
+	}
+	if delta.InputTokens < 0 || delta.OutputTokens < 0 || delta.CacheReadTokens < 0 || delta.CacheWriteTokens < 0 {
 		// The capture log shrank (rotated or truncated): count from zero again.
 		delta = cur
 	}
-	if delta.InputTokens == 0 && delta.OutputTokens == 0 && delta.CacheReadTokens == 0 {
+	if delta == (AntigravityHookUsage{}) {
 		return AntigravityHookUsage{}, false
 	}
 	saveAgyBaseline(stateDir, stateKey, cur)

@@ -368,3 +368,21 @@ func clipUTF8(s string, n int) string {
 	}
 	return s[:n]
 }
+
+// addWatcherLog prices and writes one entry a watcher read from a transcript.
+func addWatcherLog(entry LogEntry) {
+	loadConfig()
+	entry.fromWatcher = true
+	if cost, ok := calculateLogCost(entry); ok {
+		entry.Cost = cost
+	}
+	addLog(entry)
+}
+
+// logAutoTurn returns a Log function that writes the entry and reports it.
+func logAutoTurn(label string) func(LogEntry) {
+	return func(entry LogEntry) {
+		addWatcherLog(entry)
+		fmt.Printf("✅ Logged %s: %.50s...\n", label, entry.Question)
+	}
+}

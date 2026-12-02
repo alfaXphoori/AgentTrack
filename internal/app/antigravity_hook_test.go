@@ -39,7 +39,7 @@ func TestParseAntigravityHookLogSumsDistinctCalls(t *testing.T) {
 	t.Setenv("ATRACK_AGY_HOOK_LOG", log)
 
 	got, ok := LookupAntigravityHookUsage("s1")
-	want := AntigravityHookUsage{InputTokens: 300, OutputTokens: 30, CacheReadTokens: 135}
+	want := AntigravityHookUsage{InputTokens: 300, OutputTokens: 30, CacheReadTokens: 130, CacheWriteTokens: 5}
 	if !ok || got != want {
 		t.Fatalf("s1 = %+v (ok=%v), want %+v", got, ok, want)
 	}
@@ -102,6 +102,28 @@ func TestTakeAgyHookDeltaMigratesLegacySession(t *testing.T) {
 	d, ok := takeAgyHookDelta(dir, "k", "s", 3)
 	if !ok || d != (AntigravityHookUsage{InputTokens: 20, OutputTokens: 2}) {
 		t.Fatalf("delta after migration = %+v (ok=%v)", d, ok)
+	}
+}
+
+// A baseline saved before v0.18 summed cache reads and writes. The first delta
+// after upgrading compares sums, so nothing already counted is counted again.
+func TestTakeAgyHookDeltaUpgradesSummedBaseline(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "capture.jsonl")
+	t.Setenv("ATRACK_AGY_HOOK_LOG", log)
+	// Old baseline: 100 in, 10 out, 50 cache (30 written + 20 read).
+	if err := os.WriteFile(agyBaselinePath(dir, "k"), []byte(`{"InputTokens":100,"OutputTokens":10,"CacheReadTokens":50}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeHookLog(t, log, hookLine("s", 100, 10, 30, 20), hookLine("s", 40, 4, 7, 9))
+	d, ok := takeAgyHookDelta(dir, "k", "s", 1)
+	if !ok || d != (AntigravityHookUsage{InputTokens: 40, OutputTokens: 4, CacheReadTokens: 16}) {
+		t.Fatalf("first delta after upgrade = %+v (ok=%v)", d, ok)
+	}
+	writeHookLog(t, log, hookLine("s", 100, 10, 30, 20), hookLine("s", 40, 4, 7, 9), hookLine("s", 1, 1, 2, 3))
+	d, ok = takeAgyHookDelta(dir, "k", "s", 2)
+	if !ok || d != (AntigravityHookUsage{InputTokens: 1, OutputTokens: 1, CacheReadTokens: 3, CacheWriteTokens: 2}) {
+		t.Fatalf("next delta = %+v (ok=%v)", d, ok)
 	}
 }
 

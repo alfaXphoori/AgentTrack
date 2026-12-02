@@ -192,6 +192,10 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 		if id == "" {
 			id = fmt.Sprintf("@%d", start)
 		}
+		var ts string
+		if !q.ts.IsZero() {
+			ts = q.ts.Format(time.RFC3339Nano)
+		}
 		turns = append(turns, sourceTurn{
 			ID:     id,
 			Start:  start,
@@ -201,6 +205,7 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 			Legacy: hasAnswer, // the old watcher counted every prompt that got a reply
 			Carry:  startCarry,
 			Entry: LogEntry{
+				Timestamp:   ts,
 				Category:    "AutoLog",
 				Question:    q.text,
 				Answer:      summary,
@@ -314,11 +319,12 @@ func attachAgyHookUsage(stateDir, path string, batch []LogEntry, prior bool) {
 			e.TokensIn = delta.InputTokens
 			e.TokensOut = delta.OutputTokens
 			e.CacheTokens = delta.CacheReadTokens
+			e.CacheWriteTokens = delta.CacheWriteTokens
 			e.Tags = append(e.Tags, "billed:statusline-hook")
 		} else {
 			// Included in the newest turn of the pass; the hook log cannot
 			// split usage per turn.
-			e.TokensIn, e.TokensOut, e.CacheTokens = 0, 0, 0
+			e.TokensIn, e.TokensOut, e.CacheTokens, e.CacheWriteTokens = 0, 0, 0, 0
 			e.Tags = append(e.Tags, "billed:in-later-turn")
 		}
 		e.IsEstimated = false
@@ -326,11 +332,7 @@ func attachAgyHookUsage(stateDir, path string, batch []LogEntry, prior bool) {
 }
 
 func logGeminiTurn(entry LogEntry) {
-	loadConfig()
-	if cost, ok := calculateLogCost(entry); ok {
-		entry.Cost = cost
-	}
-	addLog(entry)
+	addWatcherLog(entry)
 	q := entry.Question
 	q = clipUTF8(q, 60)
 	fmt.Printf("✅ [%s] [%.2fs] %s\n", entry.Model, entry.Duration, q)

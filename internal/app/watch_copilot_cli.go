@@ -67,11 +67,26 @@ func cleanCopilotCLIAssistantMessage(content string) string {
 
 func copilotCLISessionID(path string) string { return filepath.Base(filepath.Dir(path)) }
 
-// parseCopilotCLITurns reads events.jsonl from offset from. The answer is the
-// last non-empty assistant message of the turn; the pre-v2 watcher counted a
-// turn when it had a question and such an answer, finished or not. No
-// state carries across turns, so parsing can start at any turn's first line.
-func parseCopilotCLITurns(f *os.File, from int64, sessionID string) (parsed, error) {
+// copilotCLICarry is the parser state earlier lines establish: the
+// working directory and git branch from session.start.
+type copilotCLICarry struct {
+	Cwd    string `json:"cwd,omitempty"`
+	Branch string `json:"branch,omitempty"`
+}
+
+// parseCopilotCLITurns reads events.jsonl from offset from, with the state
+// carry that the lines before it established. The answer is the last
+// non-empty assistant message of the turn; the pre-v2 watcher counted a turn
+// when it had a question and such an answer, finished or not.
+func parseCopilotCLITurns(f *os.File, from int64, carry json.RawMessage, sessionID string) (parsed, error) {
+	var c copilotCLICarry
+	if len(carry) > 0 {
+		_ = json.Unmarshal(carry, &c)
+	}
+	snapshot := func() json.RawMessage {
+		b, _ := json.Marshal(c)
+		return b
+	}
 	if _, err := f.Seek(from, 0); err != nil {
 		return parsed{}, err
 	}
@@ -87,6 +102,8 @@ func parseCopilotCLITurns(f *os.File, from int64, sessionID string) (parsed, err
 		outputTokens int
 		finished     bool
 		start        int64
+		startCarry   json.RawMessage
+		ts           string
 	)
 	closeTurn := func(superseded bool) {
 		if !inTurn {
@@ -99,9 +116,12 @@ func parseCopilotCLITurns(f *os.File, from int64, sessionID string) (parsed, err
 		summary := answer
 		summary = clipUTF8(summary, 100)
 		entry := LogEntry{
+			Timestamp: ts,
 			Category:  "AutoLog",
 			Question:  question,
 			Answer:    summary,
+			Workspace: c.Cwd,
+			GitBranch: c.Branch,
 			Model:     m,
 			SessionID: sessionID,
 			SourceID:  "copilot-cli:" + sessionID + ":" + id,
@@ -123,6 +143,7 @@ func parseCopilotCLITurns(f *os.File, from int64, sessionID string) (parsed, err
 			Ready:  answer != "",
 			Skip:   !counted,
 			Legacy: counted,
+			Carry:  startCarry,
 			Entry:  entry,
 		})
 	}
@@ -133,17 +154,25 @@ func parseCopilotCLITurns(f *os.File, from int64, sessionID string) (parsed, err
 			break // a half-written last line is read again next pass
 		}
 		var event struct {
-			ID   string                 `json:"id"`
-			Type string                 `json:"type"`
-			Data map[string]interface{} `json:"data"`
+			ID        string                 `json:"id"`
+			Type      string                 `json:"type"`
+			Timestamp string                 `json:"timestamp"`
+			Data      map[string]interface{} `json:"data"`
 		}
 		if json.Unmarshal(line, &event) != nil || event.Data == nil {
 			continue
 		}
 		data := event.Data
 		switch event.Type {
+		case "session.start":
+			if ctx, ok := data["context"].(map[string]interface{}); ok {
+				c.Cwd, _ = ctx["cwd"].(string)
+				c.Branch, _ = ctx["branch"].(string)
+			}
 		case "user.message":
 			closeTurn(true)
+			startCarry = snapshot()
+			ts = event.Timestamp
 			raw, _ := data["content"].(string)
 			question = cleanCopilotCLIUserMessage(raw)
 			id, _ = data["messageId"].(string)
@@ -177,7 +206,7 @@ func parseCopilotCLITurns(f *os.File, from int64, sessionID string) (parsed, err
 		}
 	}
 	closeTurn(false)
-	return parsed{Turns: turns, End: lr.Offset()}, lr.Err()
+	return parsed{Turns: turns, End: lr.Offset(), Carry: snapshot()}, lr.Err()
 }
 
 func copilotCLISource() appendSource {
@@ -185,8 +214,8 @@ func copilotCLISource() appendSource {
 	return appendSource{
 		Tool:      "copilot-cli",
 		IdleAfter: copilotCLIIdleAfter,
-		Parse: func(f *os.File, from int64, _ json.RawMessage) (parsed, error) {
-			return parseCopilotCLITurns(f, from, copilotCLISessionID(f.Name()))
+		Parse: func(f *os.File, from int64, carry json.RawMessage) (parsed, error) {
+			return parseCopilotCLITurns(f, from, carry, copilotCLISessionID(f.Name()))
 		},
 		LegacyCount: func(path string) (int, bool) {
 			return readLoggedCount(filepath.Join(legacyDir, copilotCLISessionID(path)+".logged"))
