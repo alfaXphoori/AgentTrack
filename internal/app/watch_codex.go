@@ -49,12 +49,15 @@ func codexTotalUsage(payload map[string]interface{}) (codexUsage, bool) {
 }
 
 // codexCarry is the parser state earlier lines establish: the session's
-// running usage total and the model from the last turn_context.
+// running usage total, the model and cwd from the last turn_context, and the
+// git branch from session_meta.
 type codexCarry struct {
 	Input  int    `json:"input"`
 	Cached int    `json:"cached"`
 	Output int    `json:"output"`
 	Model  string `json:"model,omitempty"`
+	Cwd    string `json:"cwd,omitempty"`
+	Branch string `json:"branch,omitempty"`
 }
 
 func codexSessionID(path string) string {
@@ -88,14 +91,7 @@ func codexSource() appendSource {
 	}
 }
 
-func logCodexTurn(entry LogEntry) {
-	loadConfig()
-	if cost, ok := calculateLogCost(entry); ok {
-		entry.Cost = cost
-	}
-	addLog(entry)
-	fmt.Printf("✅ Logged Codex CLI: %.50s...\n", entry.Question)
-}
+var logCodexTurn = logAutoTurn("Codex CLI")
 
 // parseCodexTurns reads a rollout from offset from, with the parser state
 // carry that the lines before from established (nil at offset 0).
@@ -110,9 +106,9 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 	lr := newLineReader(f, from, 0)
 
 	sessionTotal := codexUsage{c.Input, c.Cached, c.Output}
-	model := c.Model
+	model, cwd, branch := c.Model, c.Cwd, c.Branch
 	snapshot := func() json.RawMessage {
-		b, _ := json.Marshal(codexCarry{sessionTotal.input, sessionTotal.cached, sessionTotal.output, model})
+		b, _ := json.Marshal(codexCarry{sessionTotal.input, sessionTotal.cached, sessionTotal.output, model, cwd, branch})
 		return b
 	}
 
@@ -126,6 +122,8 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 		finished    bool
 		start       int64
 		startCarry  json.RawMessage
+		ts          string
+		turnCwd     string
 		// sawTokenCount mirrors the inclusion rule older versions used: a
 		// turn with no answer still counted once a token_count arrived in it.
 		sawTokenCount bool
@@ -149,10 +147,13 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 		}
 		id := fmt.Sprintf("@%d", start)
 		entry := LogEntry{
+			Timestamp: ts,
 			Category:  "AutoLog",
 			Question:  question,
 			Answer:    summary,
+			Workspace: turnCwd,
 			Model:     m,
+			GitBranch: branch,
 			SessionID: sessionID,
 			SourceID:  "codex:" + sessionID + ":" + id,
 			Status:    "success",
@@ -191,7 +192,20 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 		}
 		payload, _ := event["payload"].(map[string]interface{})
 		switch event["type"] {
+		case "session_meta":
+			if s, _ := payload["cwd"].(string); s != "" {
+				cwd = s
+			}
+			if git, ok := payload["git"].(map[string]interface{}); ok {
+				branch, _ = git["branch"].(string)
+			}
 		case "turn_context":
+			if s, _ := payload["cwd"].(string); s != "" {
+				cwd = s
+				if hasQuestion && !finished {
+					turnCwd = s
+				}
+			}
 			// Codex records a turn_context as each turn begins. One that
 			// arrives after task_complete belongs to the next turn, not to
 			// the turn that just finished.
@@ -209,6 +223,8 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 				question, _ = payload["message"].(string)
 				answer = nil
 				turnModel = model
+				turnCwd = cwd
+				ts, _ = event["timestamp"].(string)
 				turnStart = sessionTotal
 				sawTokenCount = false
 				hasQuestion = true

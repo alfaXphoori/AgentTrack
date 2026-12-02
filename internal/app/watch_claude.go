@@ -67,13 +67,21 @@ func claudeSource() appendSource {
 	}
 }
 
-func logClaudeTurn(entry LogEntry) {
-	loadConfig()
-	if cost, ok := calculateLogCost(entry); ok {
-		entry.Cost = cost
-	}
-	addLog(entry)
-	fmt.Printf("✅ Logged Claude CLI: %.50s...\n", entry.Question)
+var logClaudeTurn = logAutoTurn("Claude CLI")
+
+// claudeUsage sums the usage of a turn's API calls. input excludes cached
+// input, which the API reports separately as cache reads and writes.
+type claudeUsage struct {
+	input, output, cacheRead, cacheWrite int
+}
+
+func (u claudeUsage) add(m map[string]interface{}) claudeUsage {
+	num := func(k string) int { v, _ := m[k].(float64); return int(v) }
+	u.input += num("input_tokens")
+	u.output += num("output_tokens")
+	u.cacheRead += num("cache_read_input_tokens")
+	u.cacheWrite += num("cache_creation_input_tokens")
+	return u
 }
 
 // parseClaudeTurns reads a Claude transcript from offset from. It returns the
@@ -91,10 +99,14 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 		question    string
 		answer      []string
 		model       string
-		outTokens   int
+		usage       claudeUsage
+		calls       map[string]bool // API calls already summed (by message id)
 		finished    bool
+		durationMs  float64
 		start       int64
 		id          string
+		ts, cwd     string
+		branch      string
 	)
 	// closeTurn records the current turn. superseded means a new prompt
 	// started, so the turn can never receive more output.
@@ -102,11 +114,35 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 		if !hasQuestion {
 			return
 		}
-		hasContent := len(answer) > 0 || outTokens > 0
-		summary := strings.Join(answer, "\n")
-		summary = clipUTF8(summary, 100)
+		hasContent := len(answer) > 0 || usage.output > 0
+		full := strings.Join(answer, "\n")
+		summary := clipUTF8(full, 100)
 		if model == "" {
 			model = "claude-cli"
+		}
+		entry := LogEntry{
+			Timestamp: ts,
+			Category:  "AutoLog",
+			Question:  question,
+			Answer:    summary,
+			Workspace: cwd,
+			Model:     model,
+			Duration:  durationMs / 1000,
+			SessionID: sessionID,
+			GitBranch: branch,
+			SourceID:  "claude:" + sessionID + ":" + id,
+			Status:    "success",
+			Tags:      []string{"claude-cli"},
+		}
+		if len(calls) > 0 {
+			entry.TokensIn = usage.input
+			entry.TokensOut = usage.output
+			entry.CacheTokens = usage.cacheRead
+			entry.CacheWriteTokens = usage.cacheWrite
+		} else {
+			entry.TokensIn = estimateTokens(question)
+			entry.TokensOut = estimateTokens(full)
+			entry.IsEstimated = true
 		}
 		turns = append(turns, sourceTurn{
 			ID:     id,
@@ -115,18 +151,7 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 			Ready:  len(answer) > 0,
 			Skip:   question == "" || !hasContent,
 			Legacy: finished && hasContent,
-			Entry: LogEntry{
-				Category:  "AutoLog",
-				Question:  question,
-				Answer:    summary,
-				Model:     model,
-				TokensIn:  estimateTokens(question),
-				TokensOut: outTokens,
-				SessionID: sessionID,
-				SourceID:  "claude:" + sessionID + ":" + id,
-				Status:    "success",
-				Tags:      []string{"claude-cli"},
-			},
+			Entry:  entry,
 		})
 	}
 
@@ -153,8 +178,11 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 			question = content
 			answer = nil
 			model = ""
-			outTokens = 0
-			finished = false
+			usage, calls = claudeUsage{}, map[string]bool{}
+			finished, durationMs = false, 0
+			ts, _ = event["timestamp"].(string)
+			cwd, _ = event["cwd"].(string)
+			branch, _ = event["gitBranch"].(string)
 			start = lineStart
 			id, _ = event["uuid"].(string)
 			if id == "" {
@@ -168,9 +196,17 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 			if m, ok := msg["model"].(string); ok && m != "" {
 				model = m
 			}
-			if usage, ok := msg["usage"].(map[string]interface{}); ok {
-				if ot, ok := usage["output_tokens"].(float64); ok {
-					outTokens = int(ot)
+			// Claude Code writes one record per content block of an API
+			// call, each repeating that call's usage: count a call once.
+			if u, ok := msg["usage"].(map[string]interface{}); ok && hasQuestion {
+				callID, _ := msg["id"].(string)
+				if callID == "" || !calls[callID] {
+					if callID != "" {
+						calls[callID] = true
+					} else {
+						calls[fmt.Sprintf("@%d", lineStart)] = true
+					}
+					usage = usage.add(u)
 				}
 			}
 			blocks, _ := msg["content"].([]interface{})
@@ -185,6 +221,7 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 		case "system":
 			if event["subtype"] == "turn_duration" {
 				finished = true
+				durationMs, _ = event["durationMs"].(float64)
 			}
 		}
 	}

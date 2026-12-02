@@ -70,26 +70,28 @@ type Config struct {
 }
 
 type LogEntry struct {
-	Timestamp   string   `json:"timestamp"`
-	Category    string   `json:"category"`
-	Message     string   `json:"message"`
-	Question    string   `json:"question"`
-	Answer      string   `json:"answer"`
-	Workspace   string   `json:"workspace"`
-	Model       string   `json:"model"`
-	TokensIn    int      `json:"tokens_in"`
-	TokensOut   int      `json:"tokens_out"`
-	CacheTokens int      `json:"cache_tokens,omitempty"` // billed cache read/creation tokens (when exposed)
-	IsEstimated bool     `json:"is_estimated"`
-	Duration    float64  `json:"duration,omitempty"`   // Time taken in seconds
-	SessionID   string   `json:"session_id,omitempty"` // Conversation thread identifier
-	Cost        float64  `json:"cost,omitempty"`       // Calculated cost at the time of logging
-	Status      string   `json:"status,omitempty"`     // Success or error status
-	ToolsUsed   []string `json:"tools_used,omitempty"` // Tools invoked by the AI
-	GitBranch   string   `json:"git_branch,omitempty"` // Current Git branch at time of log
-	GitRoot     string   `json:"git_root,omitempty"`   // Root of the Git repository
-	Tags        []string `json:"tags,omitempty"`
-	Files       []string `json:"files,omitempty"` // Files modified or mentioned
+	Timestamp   string `json:"timestamp"`
+	Category    string `json:"category"`
+	Message     string `json:"message"`
+	Question    string `json:"question"`
+	Answer      string `json:"answer"`
+	Workspace   string `json:"workspace"`
+	Model       string `json:"model"`
+	TokensIn    int    `json:"tokens_in"`
+	TokensOut   int    `json:"tokens_out"`
+	CacheTokens int    `json:"cache_tokens,omitempty"` // cache read tokens (when exposed; before v0.18 Antigravity entries also counted cache writes here)
+	// CacheWriteTokens are tokens written to the prompt cache (when exposed).
+	CacheWriteTokens int      `json:"cache_write_tokens,omitempty"`
+	IsEstimated      bool     `json:"is_estimated"`
+	Duration         float64  `json:"duration,omitempty"`   // Time taken in seconds
+	SessionID        string   `json:"session_id,omitempty"` // Conversation thread identifier
+	Cost             float64  `json:"cost,omitempty"`       // Calculated cost at the time of logging
+	Status           string   `json:"status,omitempty"`     // Success or error status
+	ToolsUsed        []string `json:"tools_used,omitempty"` // Tools invoked by the AI
+	GitBranch        string   `json:"git_branch,omitempty"` // Current Git branch at time of log
+	GitRoot          string   `json:"git_root,omitempty"`   // Root of the Git repository
+	Tags             []string `json:"tags,omitempty"`
+	Files            []string `json:"files,omitempty"` // Files modified or mentioned
 	// SourceID identifies the transcript record a watcher logged this entry
 	// from ("tool:session:turn"), so the same turn is never written twice.
 	SourceID string `json:"source_id,omitempty"`
@@ -99,6 +101,9 @@ type LogEntry struct {
 	ID int `json:"-"`
 	// file is the log file the entry was read from (never stored).
 	file string
+	// fromWatcher marks entries a watcher read from a transcript: their
+	// workspace is never guessed from the process's own directory.
+	fromWatcher bool
 }
 
 type DateFilter struct {
@@ -947,26 +952,38 @@ func stripANSI(str string) string {
 	return ansiRe.ReplaceAllString(str, "")
 }
 
+// entryTime is when an entry happened, in the configured time zone: the
+// RFC 3339 time a watcher read from the transcript, or now.
+func entryTime(ts string) time.Time {
+	loc := getConfigLocation()
+	if ts != "" {
+		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+			return t.In(loc)
+		}
+	}
+	return time.Now().In(loc)
+}
+
 func addLog(entry LogEntry) {
 	entry.Question = stripANSI(entry.Question)
 	entry.Answer = stripANSI(entry.Answer)
 
 	loadConfig()
-	now := time.Now().In(getConfigLocation())
+	now := entryTime(entry.Timestamp)
 	entry.Timestamp = now.Format("2006-01-02 15:04:05")
 
 	path := getLogPath(now)
 	if entry.Category == "" {
 		entry.Category = "General"
 	}
-	if entry.Workspace == "" {
+	if entry.Workspace == "" && !entry.fromWatcher {
 		entry.Workspace, _ = os.Getwd()
 	}
 	if entry.Model == "" {
 		entry.Model = config.DefaultModel
 	}
 
-	if entry.GitBranch == "" || entry.GitRoot == "" {
+	if (entry.GitBranch == "" || entry.GitRoot == "") && entry.Workspace != "" {
 		branch, root := getGitContext(entry.Workspace)
 		if entry.GitBranch == "" {
 			entry.GitBranch = branch

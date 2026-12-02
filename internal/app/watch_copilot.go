@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -204,6 +205,7 @@ func parseCopilotTurns(f *os.File, from int64) (parsed, error) {
 	if err != nil {
 		return parsed{}, err
 	}
+	workspace := copilotWorkspace(f.Name())
 	var turns []sourceTurn
 	for i := int(max(from, 0)); i < len(requests); i++ {
 		req := requests[i]
@@ -223,8 +225,11 @@ func parseCopilotTurns(f *os.File, from int64) (parsed, error) {
 		if id == "" {
 			id = fmt.Sprintf("#%d", i)
 		}
-		summary := answer
-		summary = clipUTF8(summary, 100)
+		summary := clipUTF8(answer, 100)
+		var ts string
+		if ms, ok := req["timestamp"].(float64); ok && ms > 0 {
+			ts = time.UnixMilli(int64(ms)).UTC().Format(time.RFC3339Nano)
+		}
 		turns = append(turns, sourceTurn{
 			ID:     id,
 			Start:  int64(i),
@@ -233,9 +238,11 @@ func parseCopilotTurns(f *os.File, from int64) (parsed, error) {
 			Skip:   prompt == "",
 			Legacy: true,
 			Entry: LogEntry{
+				Timestamp:   ts,
 				Category:    "AutoLog",
 				Question:    prompt,
 				Answer:      summary,
+				Workspace:   workspace,
 				Model:       model,
 				TokensIn:    estimateTokens(prompt),
 				TokensOut:   estimateTokens(summary),
@@ -248,6 +255,42 @@ func parseCopilotTurns(f *os.File, from int64) (parsed, error) {
 		})
 	}
 	return parsed{Turns: turns, End: int64(len(requests))}, nil
+}
+
+// copilotWorkspace returns the folder a chat session belongs to, from the
+// workspace.json VS Code keeps next to chatSessions ("folder" is a file URI;
+// multi-root workspaces name a .code-workspace file instead).
+func copilotWorkspace(sessionPath string) string {
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(sessionPath)), "workspace.json"))
+	if err != nil {
+		return ""
+	}
+	var ws struct {
+		Folder    string `json:"folder"`
+		Workspace string `json:"workspace"`
+	}
+	if json.Unmarshal(data, &ws) != nil {
+		return ""
+	}
+	uri := ws.Folder
+	if uri == "" {
+		uri = ws.Workspace
+	}
+	return fileURIPath(uri)
+}
+
+// fileURIPath converts a file:// URI to a local path ("" for other schemes).
+func fileURIPath(uri string) string {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "file" {
+		return ""
+	}
+	p := u.Path
+	// file:///c:/Users/x -> c:/Users/x on Windows.
+	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p)
 }
 
 // copilotSessionIDOf reads only the session ID, for the legacy state name.
@@ -292,18 +335,6 @@ func copilotSource() appendSource {
 func saveLoggedCount(stateDir, sessionID string, n int) {
 	_ = os.MkdirAll(stateDir, privateDirPerm)
 	_ = os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", n)), privateFilePerm)
-}
-
-// logAutoTurn prices and writes one watcher entry.
-func logAutoTurn(label string) func(LogEntry) {
-	return func(entry LogEntry) {
-		loadConfig()
-		if cost, ok := calculateLogCost(entry); ok {
-			entry.Cost = cost
-		}
-		addLog(entry)
-		fmt.Printf("✅ Logged %s: %.50s...\n", label, entry.Question)
-	}
 }
 
 // primeCopilot marks existing VS Code chat history as handled.
