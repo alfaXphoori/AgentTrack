@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 )
 
 func readLogsFile(t *testing.T, path string) []LogEntry {
@@ -381,7 +383,7 @@ func TestReadLogsFromFileHandlesLongJSONLLine(t *testing.T) {
 
 func TestRenderLogsHandlesShortTimestampAndCategory(t *testing.T) {
 	oldConfig := config
-	config = defaultConfig()
+	config = model.DefaultConfig()
 	config.Display.ReverseOrder = false
 	config.Display.MaxLogsView = 10
 	defer func() {

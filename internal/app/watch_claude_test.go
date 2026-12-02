@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
 // Synthetic Claude transcript records.
@@ -92,7 +94,7 @@ func (fx *claudeFixture) expect(want string) {
 }
 
 func (fx *claudeFixture) legacyCount() int {
-	n, _ := readLoggedCount(filepath.Join(watcherStateDir(claudeLegacyStateName), "sess-1.logged"))
+	n, _ := readLoggedCount(filepath.Join(paths.WatcherStateDir(claudeLegacyStateName), "sess-1.logged"))
 	return n
 }
 
@@ -180,7 +182,7 @@ func TestClaudeWatcherMigratesLegacyCount(t *testing.T) {
 				claudeUser("u3", "q3"), claudeAssistant("a3", 1), claudeDone,
 				claudeUser("u4", "q4"), claudeAssistant("a4", 1), claudeDone,
 			)
-			saveClaudeLoggedCount(watcherStateDir(claudeLegacyStateName), "sess-1", tc.legacy)
+			saveClaudeLoggedCount(paths.WatcherStateDir(claudeLegacyStateName), "sess-1", tc.legacy)
 			fx.src.process(fx.path)
 			fx.expect(tc.want)
 		})
@@ -243,8 +245,8 @@ func TestClaudeWatcherStateLossDoesNotDuplicate(t *testing.T) {
 		claudeUser("u2", "q2"), claudeAssistant("a2", 1), claudeDone)
 	fx.src.process(fx.path)
 
-	os.RemoveAll(filepath.Join(getAppDir(), "state"))
-	os.RemoveAll(watcherStateDir(claudeLegacyStateName))
+	os.RemoveAll(filepath.Join(paths.AppDir(), "state"))
+	os.RemoveAll(paths.WatcherStateDir(claudeLegacyStateName))
 	fx.src.process(fx.path)
 
 	logs := getLogsFromAllFiles()

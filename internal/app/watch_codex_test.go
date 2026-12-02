@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
 func codexFixtureLines() []string {
@@ -117,12 +119,12 @@ func offsetOfLine(lines []string, i int) int {
 func TestCodexWatcherMigratesLegacyCount(t *testing.T) {
 	r := newCodexRun(t)
 	r.appendLines(codexFixtureLines()...)
-	saveCodexLoggedCount(watcherStateDir(codexLegacyStateName), codexSessionID(r.path), 2)
+	saveCodexLoggedCount(paths.WatcherStateDir(codexLegacyStateName), codexSessionID(r.path), 2)
 	r.src.process(r.path)
 	if len(r.logged) != 1 || r.logged[0].Question != "q3" || r.logged[0].TokensOut != 10 {
 		t.Fatalf("logged %v, want only q3 with its own usage", r.summary())
 	}
-	if n := getCodexLoggedCount(watcherStateDir(codexLegacyStateName), codexSessionID(r.path)); n != 3 {
+	if n := getCodexLoggedCount(paths.WatcherStateDir(codexLegacyStateName), codexSessionID(r.path)); n != 3 {
 		t.Fatalf("legacy count = %d, want 3", n)
 	}
 }

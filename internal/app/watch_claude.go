@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
 
@@ -32,7 +33,7 @@ func getClaudeLoggedCount(stateDir, sessionID string) int {
 }
 
 func saveClaudeLoggedCount(stateDir, sessionID string, count int) {
-	os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", count)), privateFilePerm)
+	os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", count)), paths.PrivateFilePerm)
 }
 
 // readLoggedCount reads a pre-v2 "<session>.logged" turn count.
@@ -49,7 +50,7 @@ func readLoggedCount(path string) (int, bool) {
 }
 
 func claudeSource() appendSource {
-	legacyDir := watcherStateDir(claudeLegacyStateName)
+	legacyDir := paths.WatcherStateDir(claudeLegacyStateName)
 	return appendSource{
 		Tool:      "claude",
 		IdleAfter: 2 * time.Minute,
@@ -255,7 +256,7 @@ func primeClaude(home string, all bool) {
 }
 
 func watchClaude() {
-	lockPath := filepath.Join(getAppDir(), "claude_cli_watcher.lock")
+	lockPath := filepath.Join(paths.AppDir(), "claude_cli_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
 	if err != nil || !locked {

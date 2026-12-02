@@ -19,110 +19,26 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 	"github.com/pkoukk/tiktoken-go"
 )
 
-type TokenEstimationConfig struct {
-	Enabled       bool    `json:"enabled"`
-	CharsPerToken float64 `json:"chars_per_token"`
-}
-
-type DisplayConfig struct {
-	ShowWorkspace bool `json:"show_workspace"`
-	ReverseOrder  bool `json:"reverse_order"`
-	MaxLogsView   int  `json:"max_logs_view"`
-	Quiet         bool `json:"quiet"`
-}
-
-type StorageConfig struct {
-	LogFilePrefix string `json:"log_file_prefix"`
-	Rotation      string `json:"rotation"` // "monthly", "none"
-}
-
-type ModelPrice struct {
-	InputPer1K  float64 `json:"input_per_1k"`
-	OutputPer1K float64 `json:"output_per_1k"`
-	// Cache rates; 0 means unknown, priced from the input rate (see
-	// calculateLogCost).
-	CacheReadPer1K  float64 `json:"cache_read_per_1k,omitempty"`
-	CacheWritePer1K float64 `json:"cache_write_per_1k,omitempty"`
-}
-
-type PricingConfig struct {
-	Currency string                `json:"currency"`
-	Models   map[string]ModelPrice `json:"models"`
-}
-
-type BudgetConfig struct {
-	Enabled              bool    `json:"enabled"`
-	MaxMonthlyCost       float64 `json:"max_monthly_cost"`
-	AlertThreshold       float64 `json:"alert_threshold"`
-	WasteThresholdTokens int     `json:"waste_threshold_tokens"`
-}
-
-type Config struct {
-	ProjectName     string                `json:"project_name"`
-	DefaultModel    string                `json:"default_model"`
-	Timezone        string                `json:"timezone"`
-	AutoRun         bool                  `json:"auto_run"`
-	TokenEstimation TokenEstimationConfig `json:"token_estimation"`
-	Display         DisplayConfig         `json:"display"`
-	Storage         StorageConfig         `json:"storage"`
-	Pricing         PricingConfig         `json:"pricing"`
-	Budget          BudgetConfig          `json:"budget"`
-}
-
-type LogEntry struct {
-	Timestamp   string `json:"timestamp"`
-	Category    string `json:"category"`
-	Message     string `json:"message"`
-	Question    string `json:"question"`
-	Answer      string `json:"answer"`
-	Workspace   string `json:"workspace"`
-	Model       string `json:"model"`
-	TokensIn    int    `json:"tokens_in"`
-	TokensOut   int    `json:"tokens_out"`
-	CacheTokens int    `json:"cache_tokens,omitempty"` // cache read tokens (when exposed; before v0.18 Antigravity entries also counted cache writes here)
-	// CacheWriteTokens are tokens written to the prompt cache (when exposed).
-	CacheWriteTokens int      `json:"cache_write_tokens,omitempty"`
-	IsEstimated      bool     `json:"is_estimated"`
-	Duration         float64  `json:"duration,omitempty"`   // Time taken in seconds
-	SessionID        string   `json:"session_id,omitempty"` // Conversation thread identifier
-	Cost             float64  `json:"cost,omitempty"`       // Calculated cost at the time of logging
-	Status           string   `json:"status,omitempty"`     // Success or error status
-	ToolsUsed        []string `json:"tools_used,omitempty"` // Tools invoked by the AI
-	GitBranch        string   `json:"git_branch,omitempty"` // Current Git branch at time of log
-	GitRoot          string   `json:"git_root,omitempty"`   // Root of the Git repository
-	Tags             []string `json:"tags,omitempty"`
-	Files            []string `json:"files,omitempty"` // Files modified or mentioned
-	// SourceID identifies the transcript record a watcher logged this entry
-	// from ("tool:session:turn"), so the same turn is never written twice.
-	SourceID string `json:"source_id,omitempty"`
-
-	// ID is the entry's position across all log files, as used by
-	// `atrack edit/delete <id>`. Set when logs are loaded; never stored.
-	ID int `json:"-"`
-	// file is the log file the entry was read from (never stored).
-	file string
-	// fromWatcher marks entries a watcher read from a transcript: their
-	// workspace is never guessed from the process's own directory.
-	fromWatcher bool
-}
-
-type DateFilter struct {
-	Exact string
-	From  *time.Time
-	To    *time.Time
-}
-
-type FilterOptions struct {
-	DateFilter DateFilter
-	Keyword    string
-	Model      string
-	Category   string
-	Tag        string
-}
+// Transitional aliases for the types moved to internal/model; they go away
+// as the rest of this package is split up.
+type (
+	TokenEstimationConfig = model.TokenEstimationConfig
+	DisplayConfig         = model.DisplayConfig
+	StorageConfig         = model.StorageConfig
+	ModelPrice            = model.ModelPrice
+	PricingConfig         = model.PricingConfig
+	BudgetConfig          = model.BudgetConfig
+	Config                = model.Config
+	LogEntry              = model.LogEntry
+	DateFilter            = model.DateFilter
+	FilterOptions         = model.FilterOptions
+)
 
 const (
 	Version     = "0.17.1"
@@ -166,65 +82,14 @@ const splashBanner = `
           __/ |                                           
          |___/                                            `
 
-func defaultConfig() Config {
-	return Config{
-		ProjectName:  "Project",
-		DefaultModel: "Gemini 3.1",
-		Timezone:     "Asia/Bangkok",
-		AutoRun:      false,
-		TokenEstimation: TokenEstimationConfig{
-			Enabled:       true,
-			CharsPerToken: 3.5,
-		},
-		Display: DisplayConfig{
-			ShowWorkspace: true,
-			ReverseOrder:  true,
-			MaxLogsView:   50,
-		},
-		Storage: StorageConfig{
-			LogFilePrefix: "atrack_logs",
-			Rotation:      "monthly",
-		},
-		Pricing: PricingConfig{
-			Currency: "USD",
-			Models:   map[string]ModelPrice{},
-		},
-		Budget: BudgetConfig{
-			Enabled:        false,
-			MaxMonthlyCost: 10.0, // Default $10
-			AlertThreshold: 0.8,  // Default 80% warning
-		},
-	}
-}
-
-func getAppDir() string {
-	if envDir := os.Getenv("ATRACK_HOME"); envDir != "" {
-		// Create the override like ~/.atrack; otherwise every log write
-		// fails until the user creates it by hand.
-		_ = os.MkdirAll(envDir, privateDirPerm)
-		tightenAppDirPerms(envDir)
-		return envDir
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "."
-	}
-	dir := filepath.Join(home, ".atrack")
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		os.MkdirAll(dir, privateDirPerm)
-	}
-	tightenAppDirPerms(dir)
-	return dir
-}
-
 func loadConfig() {
-	appDir = getAppDir()
-	config = defaultConfig()
+	appDir = paths.AppDir()
+	config = model.DefaultConfig()
 
 	configPath := filepath.Join(appDir, "config.json")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		data, _ := json.MarshalIndent(config, "", "  ")
-		os.WriteFile(configPath, data, privateFilePerm)
+		os.WriteFile(configPath, data, paths.PrivateFilePerm)
 	} else {
 		data, err := os.ReadFile(configPath)
 		if err == nil {
@@ -265,7 +130,7 @@ func getLogsFromAllFiles() []LogEntry {
 	for _, file := range files {
 		logs := readLogsFromFile(file)
 		for i := range logs {
-			logs[i].file = file
+			logs[i].File = file
 		}
 		allLogs = append(allLogs, logs...)
 	}
@@ -322,7 +187,7 @@ func appendLogToFile(path string, entry LogEntry) error {
 	}
 	defer fileLock.Unlock()
 
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, privateFilePerm)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, paths.PrivateFilePerm)
 	if err != nil {
 		return err
 	}
@@ -835,7 +700,7 @@ func calculateLogCost(log LogEntry) (float64, bool) {
 		return 0, false
 	}
 
-	read, write := price.cacheRates()
+	read, write := cacheRates(price)
 	cost := float64(log.TokensIn)*price.InputPer1K +
 		float64(log.TokensOut)*price.OutputPer1K +
 		float64(log.CacheTokens)*read +
@@ -973,7 +838,7 @@ func addLog(entry LogEntry) {
 	if entry.Category == "" {
 		entry.Category = "General"
 	}
-	if entry.Workspace == "" && !entry.fromWatcher {
+	if entry.Workspace == "" && !entry.FromWatcher {
 		entry.Workspace, _ = os.Getwd()
 	}
 	if entry.Model == "" {
@@ -1277,8 +1142,8 @@ func resolveLogIndex(index int) (string, LogEntry, error) {
 	}
 
 	target := logs[index]
-	if target.file != "" {
-		return target.file, target, nil
+	if target.File != "" {
+		return target.File, target, nil
 	}
 	t, err := parseTimestamp(target.Timestamp)
 	if err != nil {
@@ -1427,7 +1292,7 @@ func resetAppData(skipConfirm bool) {
 		}
 	}
 
-	config = defaultConfig()
+	config = model.DefaultConfig()
 	if err := saveConfig(); err != nil {
 		fmt.Printf("Error saving config: %v\n", err)
 		return
@@ -1819,7 +1684,7 @@ On every chat turn, you MUST execute this shell command to log the activity:
 - Do not add conversational filler.
 `, shellQuote(executable))
 
-	appDir := getAppDir()
+	appDir := paths.AppDir()
 	rulesFile := filepath.Join(appDir, "rules.md")
 
 	err = os.WriteFile(rulesFile, []byte(ruleContent), 0600)
@@ -2248,7 +2113,7 @@ func saveConfig() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(configPath(), data, privateFilePerm)
+	return os.WriteFile(configPath(), data, paths.PrivateFilePerm)
 }
 
 func showConfig() {
@@ -2395,7 +2260,7 @@ func getConfigValue(key string) (string, error) {
 
 func resetConfig() {
 	loadConfig()
-	config = defaultConfig()
+	config = model.DefaultConfig()
 	if err := saveConfig(); err != nil {
 		fmt.Printf("Error saving config: %v\n", err)
 		return

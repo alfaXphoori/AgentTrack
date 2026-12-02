@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
 // The single source of truth for the logging rule is ~/.atrack/rules.md. To keep
@@ -31,7 +33,7 @@ func sha256Hex(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func manifestPath() string { return filepath.Join(getAppDir(), "installed_rules.json") }
+func manifestPath() string { return filepath.Join(paths.AppDir(), "installed_rules.json") }
 
 func loadInstalledRules() []ruleInstall {
 	var m []ruleInstall
@@ -139,7 +141,7 @@ func uninstallRules() {
 	if manual > 0 {
 		fmt.Printf(", %d need a manual edit (shown above)", manual)
 	}
-	fmt.Printf(".\nThe single source of truth remains at %s\n", filepath.Join(getAppDir(), "rules.md"))
+	fmt.Printf(".\nThe single source of truth remains at %s\n", filepath.Join(paths.AppDir(), "rules.md"))
 }
 
 // uniqueBackupPath returns <path>.corrupt-<timestamp>[-n] that does not exist

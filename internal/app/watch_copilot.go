@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
 
@@ -314,7 +315,7 @@ func copilotSessionIDOf(path string) string {
 }
 
 func copilotSource() appendSource {
-	legacyDir := watcherStateDir(copilotLegacyStateName)
+	legacyDir := paths.WatcherStateDir(copilotLegacyStateName)
 	return appendSource{
 		Tool:      "vscode-copilot",
 		IdleAfter: copilotIdleAfter,
@@ -333,8 +334,8 @@ func copilotSource() appendSource {
 
 // saveLoggedCount writes a pre-v2 <session>.logged count.
 func saveLoggedCount(stateDir, sessionID string, n int) {
-	_ = os.MkdirAll(stateDir, privateDirPerm)
-	_ = os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", n)), privateFilePerm)
+	_ = os.MkdirAll(stateDir, paths.PrivateDirPerm)
+	_ = os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", n)), paths.PrivateFilePerm)
 }
 
 // primeCopilot marks existing VS Code chat history as handled.
@@ -346,7 +347,7 @@ func primeCopilot(home string, all bool) {
 }
 
 func watchCopilot() {
-	lockPath := filepath.Join(getAppDir(), "copilot_watcher.lock")
+	lockPath := filepath.Join(paths.AppDir(), "copilot_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
 	if err != nil || !locked {

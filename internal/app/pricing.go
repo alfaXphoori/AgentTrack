@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
 // ---------------------------------------------------------------------------
@@ -105,7 +107,7 @@ func (s priceSource) url() string {
 }
 
 func (s priceSource) cachePath() string {
-	return filepath.Join(getAppDir(), "cache", s.CacheFile)
+	return filepath.Join(paths.AppDir(), "cache", s.CacheFile)
 }
 
 func (s priceSource) readCache() *priceCache {
@@ -124,7 +126,7 @@ func (s priceSource) readCache() *priceCache {
 // same time.
 func (s priceSource) writeCache(c *priceCache) {
 	p := s.cachePath()
-	if os.MkdirAll(filepath.Dir(p), privateDirPerm) != nil {
+	if os.MkdirAll(filepath.Dir(p), paths.PrivateDirPerm) != nil {
 		return
 	}
 	data, err := json.Marshal(c)
@@ -139,7 +141,7 @@ func (s priceSource) writeCache(c *priceCache) {
 	_, werr := tmp.Write(data)
 	cerr := tmp.Close()
 	if werr == nil && cerr == nil {
-		_ = os.Chmod(tmp.Name(), privateFilePerm)
+		_ = os.Chmod(tmp.Name(), paths.PrivateFilePerm)
 		_ = os.Rename(tmp.Name(), p)
 	}
 }
@@ -386,7 +388,7 @@ func modelNameCandidates(model string) []string {
 
 // cacheRates returns the per-1K rates for cache reads and writes, falling back
 // to shares of the input rate when the rate is unknown (0).
-func (p ModelPrice) cacheRates() (read, write float64) {
+func cacheRates(p ModelPrice) (read, write float64) {
 	read, write = p.CacheReadPer1K, p.CacheWritePer1K
 	if read == 0 {
 		read = p.InputPer1K * defaultCacheReadShare

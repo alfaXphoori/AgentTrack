@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
 
@@ -277,7 +278,7 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 }
 
 func geminiSource() appendSource {
-	stateDir := watcherStateDir(geminiLegacyStateName)
+	stateDir := paths.WatcherStateDir(geminiLegacyStateName)
 	return appendSource{
 		Tool:      "gemini",
 		IdleAfter: geminiIdleAfter,
@@ -288,7 +289,7 @@ func geminiSource() appendSource {
 			return readLoggedCount(filepath.Join(stateDir, geminiStateKey(path)+".logged"))
 		},
 		SaveLegacyCount: func(path string, n int) {
-			_ = os.WriteFile(filepath.Join(stateDir, geminiStateKey(path)+".logged"), []byte(fmt.Sprintf("%d", n)), privateFilePerm)
+			_ = os.WriteFile(filepath.Join(stateDir, geminiStateKey(path)+".logged"), []byte(fmt.Sprintf("%d", n)), paths.PrivateFilePerm)
 		},
 		Adjust: func(path string, batch []LogEntry, prior bool) {
 			attachAgyHookUsage(stateDir, path, batch, prior)
@@ -373,7 +374,7 @@ func primeGemini(home string, all bool) {
 }
 
 func watchGemini() {
-	lockPath := filepath.Join(getAppDir(), "gemini_watcher.lock")
+	lockPath := filepath.Join(paths.AppDir(), "gemini_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
 	if err != nil || !locked {

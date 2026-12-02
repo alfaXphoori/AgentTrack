@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"time"
 	"unicode/utf8"
+
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
 // ---------------------------------------------------------------------------
@@ -61,7 +63,7 @@ type watchState struct {
 
 func watchStatePath(tool, path string) string {
 	sum := sha256.Sum256([]byte(path))
-	return filepath.Join(getAppDir(), "state", "v2", tool, hex.EncodeToString(sum[:])[:32]+".json")
+	return filepath.Join(paths.AppDir(), "state", "v2", tool, hex.EncodeToString(sum[:])[:32]+".json")
 }
 
 func loadWatchState(tool, path string) (*watchState, bool) {
@@ -79,7 +81,7 @@ func loadWatchState(tool, path string) (*watchState, bool) {
 // save writes the state atomically (temp file + rename), private to the user.
 func (st *watchState) save(tool string) error {
 	p := watchStatePath(tool, st.Path)
-	if err := os.MkdirAll(filepath.Dir(p), privateDirPerm); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), paths.PrivateDirPerm); err != nil {
 		return err
 	}
 	data, err := json.Marshal(st)
@@ -95,7 +97,7 @@ func (st *watchState) save(tool string) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(privateFilePerm); err != nil {
+	if err := tmp.Chmod(paths.PrivateFilePerm); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -392,7 +394,7 @@ func clipUTF8(s string, n int) string {
 // addWatcherLog prices and writes one entry a watcher read from a transcript.
 func addWatcherLog(entry LogEntry) {
 	loadConfig()
-	entry.fromWatcher = true
+	entry.FromWatcher = true
 	if cost, ok := calculateLogCost(entry); ok {
 		entry.Cost = cost
 	}

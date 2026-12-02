@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 )
 
 func TestReportPeriodFilter(t *testing.T) {
@@ -25,7 +27,7 @@ func TestReportPeriodFilter(t *testing.T) {
 		"2026-10-15": "october",
 	}
 	oldConfig := config
-	config = defaultConfig()
+	config = model.DefaultConfig()
 	config.Timezone = "UTC"
 	defer func() { config = oldConfig }()
 

@@ -6,41 +6,6 @@ import (
 	"testing"
 )
 
-// Watcher state follows ATRACK_HOME, and state an older version kept in
-// ~/.atrack is copied over once without being modified.
-func TestWatcherStateDirFollowsAtrackHome(t *testing.T) {
-	home := isolateHome(t)
-	custom := filepath.Join(home, "custom-atrack")
-	t.Setenv("ATRACK_HOME", custom)
-
-	legacy := filepath.Join(home, ".atrack", "claude_cli_state")
-	if err := os.MkdirAll(legacy, 0755); err != nil {
-		t.Fatal(err)
-	}
-	legacyFile := filepath.Join(legacy, "sess.logged")
-	if err := os.WriteFile(legacyFile, []byte("7"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	dir := watcherStateDir("claude_cli_state")
-	if dir != filepath.Join(custom, "claude_cli_state") {
-		t.Fatalf("state dir = %s, want under ATRACK_HOME", dir)
-	}
-	if got := getClaudeLoggedCount(dir, "sess"); got != 7 {
-		t.Fatalf("legacy logged count not carried over: %d", got)
-	}
-	if data, _ := os.ReadFile(legacyFile); string(data) != "7" {
-		t.Fatal("legacy state was modified")
-	}
-
-	// Later calls never overwrite the new state with the legacy copy.
-	saveClaudeLoggedCount(dir, "sess", 9)
-	watcherStateDir("claude_cli_state")
-	if got := getClaudeLoggedCount(dir, "sess"); got != 9 {
-		t.Fatalf("state reverted to legacy value: %d", got)
-	}
-}
-
 // Priming (what `atrack clear` runs) writes only under the data directory.
 func TestPrimeWatchersStaysInDataDir(t *testing.T) {
 	home := isolateHome(t)

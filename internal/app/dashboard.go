@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -1137,7 +1138,7 @@ func createSettingsTab(app *tview.Application, restoreDashboard func()) tview.Pr
 	})
 
 	form.AddButton("Reset Defaults", func() {
-		config = defaultConfig()
+		config = model.DefaultConfig()
 		restoreDashboard()
 	})
 
