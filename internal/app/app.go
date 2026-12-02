@@ -43,6 +43,10 @@ type StorageConfig struct {
 type ModelPrice struct {
 	InputPer1K  float64 `json:"input_per_1k"`
 	OutputPer1K float64 `json:"output_per_1k"`
+	// Cache rates; 0 means unknown, priced from the input rate (see
+	// calculateLogCost).
+	CacheReadPer1K  float64 `json:"cache_read_per_1k,omitempty"`
+	CacheWritePer1K float64 `json:"cache_write_per_1k,omitempty"`
 }
 
 type PricingConfig struct {
@@ -135,12 +139,12 @@ const (
 
 var config Config
 var appDir string
-var openRouterPricingCache map[string]ModelPrice
-var openRouterPricingLoaded bool
 
 type OpenRouterModelPricing struct {
-	Prompt     string `json:"prompt"`
-	Completion string `json:"completion"`
+	Prompt          string `json:"prompt"`
+	Completion      string `json:"completion"`
+	InputCacheRead  string `json:"input_cache_read"`
+	InputCacheWrite string `json:"input_cache_write"`
 }
 
 type OpenRouterModelEntry struct {
@@ -637,10 +641,7 @@ func registerOpenRouterAlias(prices map[string]ModelPrice, id string, price Mode
 }
 
 func fetchOpenRouterPricingData() (map[string]ModelPrice, map[string]ModelPrice, error) {
-	url := os.Getenv("ATRACK_OPENROUTER_MODELS_URL")
-	if url == "" {
-		url = "https://openrouter.ai/api/v1/models"
-	}
+	url := openRouterModelsURL()
 	if strings.EqualFold(url, "off") {
 		return nil, nil, fmt.Errorf("OpenRouter pricing sync is disabled via ATRACK_OPENROUTER_MODELS_URL=off")
 	}
@@ -669,8 +670,10 @@ func fetchOpenRouterPricingData() (map[string]ModelPrice, map[string]ModelPrice,
 			continue
 		}
 		price := ModelPrice{
-			InputPer1K:  parseOpenRouterRate(entry.Pricing.Prompt),
-			OutputPer1K: parseOpenRouterRate(entry.Pricing.Completion),
+			InputPer1K:      parseOpenRouterRate(entry.Pricing.Prompt),
+			OutputPer1K:     parseOpenRouterRate(entry.Pricing.Completion),
+			CacheReadPer1K:  parseOpenRouterRate(entry.Pricing.InputCacheRead),
+			CacheWritePer1K: parseOpenRouterRate(entry.Pricing.InputCacheWrite),
 		}
 		canonical[id] = price
 		registerOpenRouterAlias(aliases, entry.ID, price)
@@ -679,25 +682,8 @@ func fetchOpenRouterPricingData() (map[string]ModelPrice, map[string]ModelPrice,
 	return canonical, aliases, nil
 }
 
-func loadOpenRouterPricing() map[string]ModelPrice {
-	if openRouterPricingLoaded {
-		return openRouterPricingCache
-	}
-
-	openRouterPricingLoaded = true
-	openRouterPricingCache = make(map[string]ModelPrice)
-
-	_, aliases, err := fetchOpenRouterPricingData()
-	if err != nil {
-		return openRouterPricingCache
-	}
-	openRouterPricingCache = aliases
-
-	return openRouterPricingCache
-}
-
 func sameModelPrice(a, b ModelPrice) bool {
-	return a.InputPer1K == b.InputPer1K && a.OutputPer1K == b.OutputPer1K
+	return a == b
 }
 
 func collectModelNamesForPricingSync() []string {
@@ -787,7 +773,11 @@ func syncOpenRouterPricing(args []string) {
 		} else {
 			added++
 		}
-		changedLines = append(changedLines, fmt.Sprintf("  %s -> input=%s output=%s", name, strconv.FormatFloat(price.InputPer1K, 'f', -1, 64), strconv.FormatFloat(price.OutputPer1K, 'f', -1, 64)))
+		line := fmt.Sprintf("  %s -> input=%s output=%s", name, strconv.FormatFloat(price.InputPer1K, 'f', -1, 64), strconv.FormatFloat(price.OutputPer1K, 'f', -1, 64))
+		if price.CacheReadPer1K != 0 || price.CacheWritePer1K != 0 {
+			line += fmt.Sprintf(" cache_read=%s cache_write=%s", strconv.FormatFloat(price.CacheReadPer1K, 'f', -1, 64), strconv.FormatFloat(price.CacheWritePer1K, 'f', -1, 64))
+		}
+		changedLines = append(changedLines, line)
 	}
 
 	if added == 0 && updated == 0 {
@@ -807,8 +797,7 @@ func syncOpenRouterPricing(args []string) {
 		return
 	}
 
-	openRouterPricingLoaded = false
-	openRouterPricingCache = nil
+	resetOpenRouterPricing()
 
 	fmt.Printf("OpenRouter pricing synced. Added: %d | Updated: %d | Unchanged: %d", added, updated, unchanged)
 	if len(missing) > 0 {
@@ -829,8 +818,11 @@ func findModelPrice(model string) (ModelPrice, bool) {
 			return price, true
 		}
 	}
-	if price, ok := loadOpenRouterPricing()[strings.ToLower(model)]; ok {
-		return price, true
+	prices := loadOpenRouterPricing()
+	for _, name := range openRouterNameCandidates(model) {
+		if price, ok := prices[name]; ok {
+			return price, true
+		}
 	}
 	return ModelPrice{}, false
 }
@@ -841,9 +833,12 @@ func calculateLogCost(log LogEntry) (float64, bool) {
 		return 0, false
 	}
 
-	inputCost := (float64(log.TokensIn) / 1000.0) * price.InputPer1K
-	outputCost := (float64(log.TokensOut) / 1000.0) * price.OutputPer1K
-	return inputCost + outputCost, true
+	read, write := price.cacheRates()
+	cost := float64(log.TokensIn)*price.InputPer1K +
+		float64(log.TokensOut)*price.OutputPer1K +
+		float64(log.CacheTokens)*read +
+		float64(log.CacheWriteTokens)*write
+	return cost / 1000.0, true
 }
 
 func estimateTokens(text string) int {
@@ -1436,8 +1431,7 @@ func resetAppData(skipConfirm bool) {
 		return
 	}
 
-	openRouterPricingCache = nil
-	openRouterPricingLoaded = false
+	resetOpenRouterPricing()
 	fmt.Println("AgentTrack has been reset (logs deleted, config restored to defaults).")
 }
 
@@ -2283,6 +2277,8 @@ func showConfigHelp() {
 	fmt.Println("  pricing.currency")
 	fmt.Println("  pricing.<model>.input_per_1k")
 	fmt.Println("  pricing.<model>.output_per_1k")
+	fmt.Println("  pricing.<model>.cache_read_per_1k (default: 0.1 x input)")
+	fmt.Println("  pricing.<model>.cache_write_per_1k (default: 1.25 x input)")
 	fmt.Println("  budget.enabled (true/false)")
 	fmt.Println("  budget.max_monthly_cost")
 	fmt.Println("  budget.alert_threshold (0-1, share of the budget that triggers a warning)")
@@ -2310,20 +2306,35 @@ func showConfigValue(key string) {
 	fmt.Printf("%s = %s\n", key, value)
 }
 
+var pricingFields = []string{"input_per_1k", "output_per_1k", "cache_read_per_1k", "cache_write_per_1k"}
+
 func parsePricingKey(key string) (string, string, bool) {
-	if strings.HasPrefix(strings.ToLower(key), "pricing.") && strings.HasSuffix(strings.ToLower(key), ".input_per_1k") {
-		model := key[len("pricing.") : len(key)-len(".input_per_1k")]
-		if model != "" {
-			return model, "input_per_1k", true
-		}
+	lower := strings.ToLower(key)
+	if !strings.HasPrefix(lower, "pricing.") {
+		return "", "", false
 	}
-	if strings.HasPrefix(strings.ToLower(key), "pricing.") && strings.HasSuffix(strings.ToLower(key), ".output_per_1k") {
-		model := key[len("pricing.") : len(key)-len(".output_per_1k")]
-		if model != "" {
-			return model, "output_per_1k", true
+	for _, field := range pricingFields {
+		if strings.HasSuffix(lower, "."+field) {
+			if model := key[len("pricing.") : len(key)-len(field)-1]; model != "" {
+				return model, field, true
+			}
 		}
 	}
 	return "", "", false
+}
+
+// priceField returns a pointer to the named rate of p.
+func priceField(p *ModelPrice, field string) *float64 {
+	switch field {
+	case "input_per_1k":
+		return &p.InputPer1K
+	case "output_per_1k":
+		return &p.OutputPer1K
+	case "cache_read_per_1k":
+		return &p.CacheReadPer1K
+	default:
+		return &p.CacheWritePer1K
+	}
 }
 
 func getConfigValue(key string) (string, error) {
@@ -2332,10 +2343,7 @@ func getConfigValue(key string) (string, error) {
 		if !exists {
 			return "", fmt.Errorf("pricing not configured for model: %s", model)
 		}
-		if field == "input_per_1k" {
-			return strconv.FormatFloat(price.InputPer1K, 'f', -1, 64), nil
-		}
-		return strconv.FormatFloat(price.OutputPer1K, 'f', -1, 64), nil
+		return strconv.FormatFloat(*priceField(&price, field), 'f', -1, 64), nil
 	}
 
 	switch strings.ToLower(key) {
@@ -2404,11 +2412,7 @@ func updateConfig(key string, values []string) {
 			config.Pricing.Models = make(map[string]ModelPrice)
 		}
 		price := config.Pricing.Models[model]
-		if field == "input_per_1k" {
-			price.InputPer1K = priceValue
-		} else {
-			price.OutputPer1K = priceValue
-		}
+		*priceField(&price, field) = priceValue
 		config.Pricing.Models[model] = price
 		err = saveConfig()
 		if err == nil {
