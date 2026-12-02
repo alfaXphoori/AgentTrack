@@ -176,6 +176,11 @@ type appendSource struct {
 	Adjust func(path string, batch []LogEntry, prior bool)
 	// OnPrime, if set, runs after path's history was marked as handled.
 	OnPrime func(path string)
+	// PrimeFirstSight marks a file seen for the first time (no v2 or legacy
+	// state) as handled even when it changed after the watcher started. For
+	// files that collect history across many sessions, such as one per
+	// project, where logging all of it would flood the log.
+	PrimeFirstSight bool
 }
 
 // process logs the new turns of one session file and updates its state.
@@ -206,7 +211,7 @@ func (src appendSource) process(path string) {
 		if n, legacy := src.legacy(path); legacy {
 			st = src.migrate(f, path, n)
 			ok = n > 0
-		} else if info.ModTime().Before(watcherStartTime) {
+		} else if src.PrimeFirstSight || info.ModTime().Before(watcherStartTime) {
 			src.prime(path) // history from before the watcher started
 			return
 		} else {
