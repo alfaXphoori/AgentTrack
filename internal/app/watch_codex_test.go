@@ -152,7 +152,7 @@ func TestPrimeCodexMarksHistory(t *testing.T) {
 	old := time.Now().Add(-10 * time.Minute)
 	os.Chtimes(r.path, old, old)
 	home, _ := os.UserHomeDir()
-	primeCodex(home)
+	primeCodex(home, true)
 	r.appendLines(codexEvent("user_message", "q4"), codexEvent("agent_message", "a4"), codexTokenCount(4400, 1500, 140), codexEvent("task_complete", ""))
 	r.src.process(r.path)
 	got := r.summary()

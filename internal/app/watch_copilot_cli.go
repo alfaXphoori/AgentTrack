@@ -234,13 +234,13 @@ func copilotCLISessionFiles(home string) []string {
 
 // primeCopilotCLI marks existing Copilot CLI history as handled. Sessions
 // touched in the last two minutes are left to the watcher.
-func primeCopilotCLI(home string) {
+func primeCopilotCLI(home string, all bool) {
 	src := copilotCLISource()
 	for _, f := range copilotCLISessionFiles(home) {
 		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) < src.IdleAfter {
 			continue
 		}
-		src.prime(f)
+		src.primeHistory(f, all)
 	}
 }
 

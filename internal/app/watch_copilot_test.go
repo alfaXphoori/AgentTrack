@@ -172,7 +172,7 @@ func TestVSCodeCopilotMigrationAndPriming(t *testing.T) {
 	home := os.Getenv("HOME")
 	r2 := newCopilotRun(t, filepath.Join(copilotStoragePath(home), "ws2", "chatSessions", "p.jsonl"), copilotSource())
 	r2.appendLines(`{"kind":0,"v":{"sessionId":"P","requests":[` + reqs + `]}}`)
-	primeCopilot(home)
+	primeCopilot(home, true)
 	r2.src.process(r2.path)
 	r2.appendLines(`{"kind":2,"k":["requests"],"v":[`+vsRequest("r3", "q3")+`]}`,
 		`{"kind":2,"k":["requests",2,"response"],"v":[{"value":"a3"}]}`,

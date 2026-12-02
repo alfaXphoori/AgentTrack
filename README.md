@@ -298,7 +298,7 @@ atrack uninstall --yes       # non-interactive uninstall
 | `atrack config` | Show/get/set/reset configuration values. |
 | `atrack reset` | Delete logs and reset config to defaults. |
 | `atrack uninstall` | Remove app data/hooks and local binary. |
-| `atrack update` | Attempt to update AgentTrack and show fallback instructions. |
+| `atrack update` | Update AgentTrack (or show how to) and, if auto-run is on, restart the service on the new binary. Watchers resume where they left off. |
 | `atrack info` | Show version/path/runtime info. |
 | `atrack version` | Show current CLI version. |
 | `atrack help`, `atrack -h`, `atrack --help` | Show command help. |

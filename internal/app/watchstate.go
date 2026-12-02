@@ -239,6 +239,26 @@ func (src appendSource) prime(path string) {
 	}
 }
 
+// primeHistory primes path unless all is false and the watcher already has
+// state for it (v2 or pre-v2). Such a file needs no priming: its turns are
+// tracked by ID, so the watcher logs only those it has not logged, and a turn
+// that was still open finishes and is logged as usual instead of being lost.
+func (src appendSource) primeHistory(path string, all bool) {
+	if !all && src.known(path) {
+		return
+	}
+	src.prime(path)
+}
+
+// known reports whether the watcher has state for path.
+func (src appendSource) known(path string) bool {
+	if _, ok := loadWatchState(src.Tool, path); ok {
+		return true
+	}
+	_, ok := src.legacy(path)
+	return ok
+}
+
 // migrate builds v2 state for a session the pre-v2 watcher had counted n
 // turns of: every turn up to and including the n-th counted one is marked as
 // handled. If the file has fewer than n such turns, all turns are marked.

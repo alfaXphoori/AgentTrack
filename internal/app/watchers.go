@@ -109,26 +109,27 @@ func detectGeminiModel() {
 // Priming
 // ---------------------------------------------------------------------------
 
-// PrimeWatchers marks every tool's existing history as already handled, so
-// the watchers only log what happens from now on.
-func PrimeWatchers() {
+// PrimeWatchers marks the existing history of every tool as already handled,
+// so the watchers log only what happens from now on. With all false, only
+// session files the watchers have never seen are primed; files they track
+// keep their state, so an install, update or restart neither drops a turn that
+// was in progress nor logs history again. With all true (`atrack prime`),
+// everything is marked handled.
+func PrimeWatchers(all bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
 	}
 
-	// 1. Prime Gemini and Antigravity
-	primeGemini(home)
+	primeGemini(home, all) // Gemini CLI and Antigravity
+	primeCopilot(home, all)
+	primeCopilotCLI(home, all)
+	primeClaude(home, all)
+	primeCodex(home, all)
 
-	// 2. Prime Copilot (VS Code and CLI)
-	primeCopilot(home)
-	primeCopilotCLI(home)
-
-	// 3. Prime Claude CLI
-	primeClaude(home)
-
-	// 4. Prime Codex CLI
-	primeCodex(home)
-
-	fmt.Println("✅ All watcher states primed (ignoring existing history).")
+	if all {
+		fmt.Println("✅ All watcher states primed (ignoring existing history).")
+	} else {
+		fmt.Println("✅ Watcher states primed for new history.")
+	}
 }

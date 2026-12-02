@@ -244,13 +244,13 @@ func claudeSessionFiles(home string) []string {
 
 // primeClaude marks existing Claude history as handled. Sessions touched in
 // the last two minutes are left to the watcher, which logs them normally.
-func primeClaude(home string) {
+func primeClaude(home string, all bool) {
 	src := claudeSource()
 	for _, f := range claudeSessionFiles(home) {
 		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) < src.IdleAfter {
 			continue
 		}
-		src.prime(f)
+		src.primeHistory(f, all)
 	}
 }
 
