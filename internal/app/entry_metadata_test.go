@@ -124,8 +124,8 @@ func TestAddLogUsesRecordTimeAndNoWorkspaceGuess(t *testing.T) {
 	if e.Timestamp != "2026-11-01 03:30:00" {
 		t.Fatalf("timestamp = %q", e.Timestamp)
 	}
-	if !strings.HasSuffix(filepath.ToSlash(e.file), "2026_11.jsonl") {
-		t.Fatalf("filed in %s, want the November log", e.file)
+	if !strings.HasSuffix(filepath.ToSlash(e.File), "2026_11.jsonl") {
+		t.Fatalf("filed in %s, want the November log", e.File)
 	}
 	if e.Workspace != "" || e.GitBranch != "" {
 		t.Fatalf("watcher entry got workspace %q branch %q from the process", e.Workspace, e.GitBranch)

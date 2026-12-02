@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
 type copilotRun struct {
@@ -137,7 +139,7 @@ func TestVSCodeCopilotLogsCompletedRequestsOnly(t *testing.T) {
 	if st.Offset != 2 || st.LegacyTurns != 2 {
 		t.Fatalf("state = %+v, want request index 2", st)
 	}
-	if n, _ := readLoggedCount(filepath.Join(watcherStateDir(copilotLegacyStateName), "S1.logged")); n != 2 {
+	if n, _ := readLoggedCount(filepath.Join(paths.WatcherStateDir(copilotLegacyStateName), "S1.logged")); n != 2 {
 		t.Fatalf("legacy count = %d, want 2", n)
 	}
 }
@@ -164,7 +166,7 @@ func TestVSCodeCopilotMigrationAndPriming(t *testing.T) {
 		`{"kind":2,"k":["requests"],"v":[`+vsRequest("r3", "q3")+`]}`,
 		`{"kind":2,"k":["requests",2,"response"],"v":[{"value":"a3"}]}`,
 		`{"kind":1,"k":["requests",2,"result"],"v":{}}`)
-	saveLoggedCount(watcherStateDir(copilotLegacyStateName), "S3", 2) // old watcher saw r1, r2
+	saveLoggedCount(paths.WatcherStateDir(copilotLegacyStateName), "S3", 2) // old watcher saw r1, r2
 	r.src.process(r.path)
 	r.expect("q3=a3")
 
@@ -235,7 +237,7 @@ func TestCopilotCLIIncrementalMatchesWholeFile(t *testing.T) {
 	if e.SourceID != "copilot-cli:sid:m3" || e.Model != "gpt-5.6" || e.SessionID != "sid" {
 		t.Fatalf("entry = %+v", e)
 	}
-	if n, _ := readLoggedCount(filepath.Join(watcherStateDir(copilotCLILegacyStateName), "sid.logged")); n != 2 {
+	if n, _ := readLoggedCount(filepath.Join(paths.WatcherStateDir(copilotCLILegacyStateName), "sid.logged")); n != 2 {
 		t.Fatalf("legacy count = %d, want 2 (q2 had no answer)", n)
 	}
 }
@@ -259,7 +261,7 @@ func TestCopilotCLIRunningTurnWaitsForIdle(t *testing.T) {
 func TestCopilotCLIMigration(t *testing.T) {
 	r := newCLIRun(t)
 	r.appendLines(copilotCLIFixture()...)
-	saveLoggedCount(watcherStateDir(copilotCLILegacyStateName), "sid", 1)
+	saveLoggedCount(paths.WatcherStateDir(copilotCLILegacyStateName), "sid", 1)
 	r.src.process(r.path)
 	r.expect("q3=final 3")
 }

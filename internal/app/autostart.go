@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
 
@@ -135,7 +136,7 @@ func (m *autoStartManager) stopAll() {
 }
 
 func runAutoStartService() {
-	lockPath := filepath.Join(getAppDir(), "service.lock")
+	lockPath := filepath.Join(paths.AppDir(), "service.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
 	if err != nil || !locked {
@@ -278,7 +279,7 @@ func installMacAutoStartService() error {
 
 	// Service output can include prompt snippets, so it goes to the private
 	// data directory rather than world-readable /tmp.
-	logDir := getAppDir()
+	logDir := paths.AppDir()
 	stdoutPath := filepath.Join(logDir, "watcher.log")
 	stderrPath := filepath.Join(logDir, "watcher.err")
 

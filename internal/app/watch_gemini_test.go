@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
 type geminiRun struct {
@@ -143,7 +145,7 @@ func TestGeminiWatcherMigratesLegacyCount(t *testing.T) {
 	r := newGeminiRun(t, false)
 	r.add(geminiFixture()...)
 	r.add(gUser("m7", "", "third"), gModel("m8", "", "gemini-2.5-flash", "ok"))
-	stateDir := watcherStateDir(geminiLegacyStateName)
+	stateDir := paths.WatcherStateDir(geminiLegacyStateName)
 	if err := os.WriteFile(filepath.Join(stateDir, filepath.Base(r.path)+".logged"), []byte("2"), 0600); err != nil {
 		t.Fatal(err)
 	}

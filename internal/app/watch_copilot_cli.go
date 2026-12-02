@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
 
@@ -210,7 +211,7 @@ func parseCopilotCLITurns(f *os.File, from int64, carry json.RawMessage, session
 }
 
 func copilotCLISource() appendSource {
-	legacyDir := watcherStateDir(copilotCLILegacyStateName)
+	legacyDir := paths.WatcherStateDir(copilotCLILegacyStateName)
 	return appendSource{
 		Tool:      "copilot-cli",
 		IdleAfter: copilotCLIIdleAfter,
@@ -245,7 +246,7 @@ func primeCopilotCLI(home string, all bool) {
 }
 
 func watchCopilotCLI() {
-	lockPath := filepath.Join(getAppDir(), "copilot_cli_watcher.lock")
+	lockPath := filepath.Join(paths.AppDir(), "copilot_cli_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
 	if err != nil || !locked {

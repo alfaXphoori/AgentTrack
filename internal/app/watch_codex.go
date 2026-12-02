@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
 
@@ -70,11 +71,11 @@ func getCodexLoggedCount(stateDir, sessionID string) int {
 }
 
 func saveCodexLoggedCount(stateDir, sessionID string, count int) {
-	_ = os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", count)), privateFilePerm)
+	_ = os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", count)), paths.PrivateFilePerm)
 }
 
 func codexSource() appendSource {
-	legacyDir := watcherStateDir(codexLegacyStateName)
+	legacyDir := paths.WatcherStateDir(codexLegacyStateName)
 	return appendSource{
 		Tool:      "codex",
 		IdleAfter: 2 * time.Minute,
@@ -266,7 +267,7 @@ func primeCodex(home string, all bool) {
 }
 
 func watchCodex() {
-	lockPath := filepath.Join(getAppDir(), "codex_cli_watcher.lock")
+	lockPath := filepath.Join(paths.AppDir(), "codex_cli_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
 	if err != nil || !locked {

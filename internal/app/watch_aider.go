@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
 
@@ -205,7 +206,7 @@ func aiderWorkspaces() []string {
 }
 
 func watchAider() {
-	lockPath := filepath.Join(getAppDir(), "aider_watcher.lock")
+	lockPath := filepath.Join(paths.AppDir(), "aider_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
 	if err != nil || !locked {

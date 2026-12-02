@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
 // fakeSource parses lines "<id> <state> <question>", one turn per line, so the
@@ -186,7 +188,7 @@ func TestWatchStateFileIsPrivate(t *testing.T) {
 	fs.write("a done qa\n")
 	fs.src.process(fs.path)
 	p := watchStatePath("fake", fs.path)
-	if !strings.HasPrefix(p, filepath.Join(getAppDir(), "state", "v2", "fake")+string(os.PathSeparator)) {
+	if !strings.HasPrefix(p, filepath.Join(paths.AppDir(), "state", "v2", "fake")+string(os.PathSeparator)) {
 		t.Fatalf("state path %s not under the data dir", p)
 	}
 	info, err := os.Stat(p)
