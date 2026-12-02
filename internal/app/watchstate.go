@@ -168,6 +168,13 @@ type appendSource struct {
 
 	// Log writes one turn. Defaults to addLog.
 	Log func(LogEntry)
+
+	// Adjust, if set, may rewrite the entries of one pass before they are
+	// logged (e.g. attach usage known only per pass). prior is true when the
+	// session had been seen before this pass.
+	Adjust func(path string, batch []LogEntry, prior bool)
+	// OnPrime, if set, runs after path's history was marked as handled.
+	OnPrime func(path string)
 }
 
 // process logs the new turns of one session file and updates its state.
@@ -197,6 +204,7 @@ func (src appendSource) process(path string) {
 	default:
 		if n, legacy := src.legacy(path); legacy {
 			st = src.migrate(f, path, n)
+			ok = n > 0
 		} else if info.ModTime().Before(watcherStartTime) {
 			src.prime(path) // history from before the watcher started
 			return
@@ -204,7 +212,7 @@ func (src appendSource) process(path string) {
 			st = &watchState{Version: watchStateVersion, Path: path}
 		}
 	}
-	src.advance(f, info, st, idle, false)
+	src.advance(f, info, st, idle, false, ok)
 }
 
 // prime marks everything currently in path as handled without logging it.
@@ -219,7 +227,10 @@ func (src appendSource) prime(path string) {
 		return
 	}
 	st := &watchState{Version: watchStateVersion, Path: path}
-	src.advance(f, info, st, true, true)
+	src.advance(f, info, st, true, true, false)
+	if src.OnPrime != nil {
+		src.OnPrime(path)
+	}
 }
 
 // migrate builds v2 state for a session the pre-v2 watcher had counted n
@@ -249,7 +260,7 @@ func (src appendSource) migrate(f *os.File, path string, n int) *watchState {
 
 // advance parses from st.Offset, logs turns not yet handled (unless markOnly),
 // moves the offset past finished turns and saves the state.
-func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, idle, markOnly bool) {
+func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, idle, markOnly, prior bool) {
 	res, err := src.Parse(f, st.Offset, st.Carry)
 	if err != nil {
 		return
@@ -260,14 +271,21 @@ func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, id
 		logf = addLog
 	}
 
+	var batch []LogEntry
 	for _, t := range turns {
 		if !(markOnly || t.emittable(idle)) || st.hasEmitted(t.ID) {
 			continue
 		}
 		st.Emitted = append(st.Emitted, t.ID)
 		if !markOnly && !t.Skip {
-			logf(t.Entry)
+			batch = append(batch, t.Entry)
 		}
+	}
+	if len(batch) > 0 && src.Adjust != nil {
+		src.Adjust(st.Path, batch, prior)
+	}
+	for _, e := range batch {
+		logf(e)
 	}
 
 	// The offset may pass every leading finished turn; the first unfinished
@@ -286,9 +304,13 @@ func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, id
 	}
 	// Only IDs of turns that will be read again need remembering.
 	var keep []string
+	pendingLegacy := 0 // handled turns the old watcher counted, not yet passed
 	for _, t := range turns[k:] {
 		if st.hasEmitted(t.ID) {
 			keep = append(keep, t.ID)
+			if t.Legacy {
+				pendingLegacy++
+			}
 		}
 	}
 	if len(keep) > maxEmittedIDs {
@@ -307,7 +329,7 @@ func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, id
 		return
 	}
 	if src.SaveLegacyCount != nil {
-		src.SaveLegacyCount(st.Path, st.LegacyTurns)
+		src.SaveLegacyCount(st.Path, st.LegacyTurns+pendingLegacy)
 	}
 }
 
