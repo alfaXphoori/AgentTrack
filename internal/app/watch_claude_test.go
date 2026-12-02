@@ -206,12 +206,12 @@ func TestPrimeClaudeSkipsActiveSessions(t *testing.T) {
 	fx.append(claudeUser("u1", "q1"), claudeAssistant("a1", 1), claudeDone)
 	home, _ := os.UserHomeDir()
 
-	primeClaude(home) // just written: left to the watcher
+	primeClaude(home, true) // just written: left to the watcher
 	if _, ok := loadWatchState("claude", fx.path); ok {
 		t.Fatal("active session was primed")
 	}
 	fx.age(10 * time.Minute)
-	primeClaude(home)
+	primeClaude(home, true)
 	fx.src.process(fx.path)
 	fx.expect("")
 }

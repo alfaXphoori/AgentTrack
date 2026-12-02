@@ -187,7 +187,7 @@ func TestPrimeGeminiSetsHookBaseline(t *testing.T) {
 	capture := filepath.Join(r.home, "capture.jsonl")
 	r.add(`{"source":"USER_EXPLICIT","content":"old"}`, `{"source":"MODEL","content":"old answer"}`)
 	writeHookLog(t, capture, hookLine("uuid-1", 1000, 100, 0, 0))
-	primeGemini(r.home)
+	primeGemini(r.home, true)
 
 	r.add(`{"source":"USER_EXPLICIT","content":"new"}`, `{"source":"MODEL","content":"new answer"}`)
 	writeHookLog(t, capture, hookLine("uuid-1", 1000, 100, 0, 0), hookLine("uuid-1", 30, 3, 0, 0))

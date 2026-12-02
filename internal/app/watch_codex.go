@@ -255,13 +255,13 @@ func codexSessionFiles(home string) []string {
 
 // primeCodex marks existing Codex history as handled. Sessions touched in the
 // last two minutes are left to the watcher, which logs them normally.
-func primeCodex(home string) {
+func primeCodex(home string, all bool) {
 	src := codexSource()
 	for _, f := range codexSessionFiles(home) {
 		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) < src.IdleAfter {
 			continue
 		}
-		src.prime(f)
+		src.primeHistory(f, all)
 	}
 }
 

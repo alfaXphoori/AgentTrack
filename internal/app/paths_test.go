@@ -54,7 +54,7 @@ func TestPrimeWatchersStaysInDataDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	captureOutput(t, PrimeWatchers)
+	captureOutput(t, func() { PrimeWatchers(false) })
 
 	// isolateHome creates ~/.atrack itself; it must stay empty.
 	if entries, _ := os.ReadDir(filepath.Join(home, ".atrack")); len(entries) != 0 {

@@ -1386,8 +1386,8 @@ func clearLogs() {
 	}
 	fmt.Println("All log files cleared.")
 
-	// Also prime watchers to ignore existing history
-	PrimeWatchers()
+	// Sessions never seen are history; tracked ones carry on from their state.
+	PrimeWatchers(false)
 }
 
 func hasConfirmFlag(args []string) bool {
@@ -1607,8 +1607,15 @@ func updateApp() {
 		fmt.Println("  " + ColorCyan + "Binary Release:" + ColorReset + "       Download the latest version from https://github.com/alfaXphoori/AgentTrack/releases")
 	} else {
 		fmt.Println("\n✅ " + ColorGreen + "AgentTrack updated successfully!" + ColorReset)
+		// Restart the service on the new binary, only if auto-run is on. The
+		// watchers resume from their state: nothing is primed again.
+		loadConfig()
+		if !config.AutoRun {
+			fmt.Println("Auto-run is off; run 'atrack autostart install' to enable it.")
+			return
+		}
 		fmt.Println("🔧 Refreshing background services...")
-		if err := installAutoStartService(); err != nil {
+		if err := startAutoStartService(); err != nil {
 			fmt.Printf("⚠️  Warning: could not refresh autostart: %v\n", err)
 		} else {
 			fmt.Println("✨ Background services refreshed and running.")
@@ -2127,7 +2134,7 @@ func Run() {
 		uninstallRules()
 
 	case "prime":
-		PrimeWatchers()
+		PrimeWatchers(true)
 
 	case "internal-watch-copilot":
 		watchCopilot()

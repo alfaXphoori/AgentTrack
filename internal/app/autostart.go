@@ -41,32 +41,31 @@ func newAutoStartManager() *autoStartManager {
 	}
 }
 
+// watcherDataDirs lists, per watcher, the directories under home where its
+// tool keeps sessions; the watcher is started once any of them exists.
+// Watchers not listed are always started.
+var watcherDataDirs = map[string][]string{
+	// Gemini CLI sessions, or Antigravity alone (which has no ~/.gemini/tmp).
+	"internal-watch-gemini": {".gemini/tmp", ".gemini/antigravity-cli/brain"},
+	"internal-watch-claude": {".claude"},
+	"internal-watch-codex":  {".codex"},
+}
+
 func shouldStartWatcher(command string) bool {
-	if command == "internal-watch-gemini" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return false
-		}
-		_, err = os.Stat(filepath.Join(home, ".gemini", "tmp"))
-		return err == nil
+	dirs, ok := watcherDataDirs[command]
+	if !ok {
+		return true
 	}
-	if command == "internal-watch-claude" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return false
-		}
-		_, err = os.Stat(filepath.Join(home, ".claude"))
-		return err == nil
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
 	}
-	if command == "internal-watch-codex" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return false
+	for _, d := range dirs {
+		if _, err := os.Stat(filepath.Join(home, filepath.FromSlash(d))); err == nil {
+			return true
 		}
-		_, err = os.Stat(filepath.Join(home, ".codex"))
-		return err == nil
 	}
-	return true
+	return false
 }
 
 func (m *autoStartManager) ensureRunning(command string) {
@@ -177,11 +176,18 @@ func disableAutoStartFlag() error {
 	return saveConfig()
 }
 
+// installAutoStartService primes history the watchers have never seen, then
+// installs and starts the OS service and turns auto-run on.
 func installAutoStartService() error {
-	// Prime watchers to ignore existing history on fresh install
-	// This MUST be done before starting the service to avoid race conditions
-	PrimeWatchers()
+	// Before the service starts, so the watchers do not race the priming.
+	PrimeWatchers(false)
+	return startAutoStartService()
+}
 
+// startAutoStartService (re)installs the OS service for the current binary,
+// (re)starts it so a running service picks up a new binary, and turns
+// auto-run on. It primes nothing: the watchers resume from their state.
+func startAutoStartService() error {
 	var err error
 	switch runtime.GOOS {
 	case "darwin":
@@ -200,13 +206,11 @@ func installAutoStartService() error {
 	// Install shell hooks (Auto-Init)
 	installHooks()
 
-	// Start the service in background immediately so logs work without restart
-	executable, _ := serviceExecutablePath()
-	if executable != "" {
-		if runtime.GOOS == "windows" {
+	// launchd and systemd have started the service. The Windows Run key only
+	// takes effect at the next sign-in, so start it now.
+	if runtime.GOOS == "windows" {
+		if executable, _ := serviceExecutablePath(); executable != "" {
 			exec.Command("powershell", "-NoProfile", "-Command", fmt.Sprintf("Start-Process -FilePath '%s' -ArgumentList 'autostart', 'run' -WindowStyle Hidden", executable)).Run()
-		} else {
-			exec.Command(executable, "autostart", "run").Start()
 		}
 	}
 
@@ -372,10 +376,11 @@ WantedBy=default.target
 	if err := exec.Command("systemctl", "--user", "daemon-reload").Run(); err != nil {
 		return err
 	}
-	if err := exec.Command("systemctl", "--user", "enable", "--now", autoStartServiceLabel+".service").Run(); err != nil {
+	if err := exec.Command("systemctl", "--user", "enable", autoStartServiceLabel+".service").Run(); err != nil {
 		return err
 	}
-	return nil
+	// restart, not `enable --now`: a running service must load the new binary.
+	return exec.Command("systemctl", "--user", "restart", autoStartServiceLabel+".service").Run()
 }
 
 func uninstallLinuxAutoStartService() error {

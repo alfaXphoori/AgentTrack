@@ -338,10 +338,10 @@ func saveLoggedCount(stateDir, sessionID string, n int) {
 }
 
 // primeCopilot marks existing VS Code chat history as handled.
-func primeCopilot(home string) {
+func primeCopilot(home string, all bool) {
 	src := copilotSource()
 	for _, f := range copilotSessionFiles(home) {
-		src.prime(f)
+		src.primeHistory(f, all)
 	}
 }
 

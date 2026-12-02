@@ -365,10 +365,10 @@ func geminiSessionFiles(home string) []string {
 }
 
 // primeGemini marks all existing Gemini and Antigravity history as handled.
-func primeGemini(home string) {
+func primeGemini(home string, all bool) {
 	src := geminiSource()
 	for _, f := range geminiSessionFiles(home) {
-		src.prime(f)
+		src.primeHistory(f, all)
 	}
 }
 
