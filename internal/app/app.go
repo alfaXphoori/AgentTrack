@@ -641,7 +641,7 @@ func registerOpenRouterAlias(prices map[string]ModelPrice, id string, price Mode
 }
 
 func fetchOpenRouterPricingData() (map[string]ModelPrice, map[string]ModelPrice, error) {
-	url := openRouterModelsURL()
+	url := priceSources[0].url()
 	if strings.EqualFold(url, "off") {
 		return nil, nil, fmt.Errorf("OpenRouter pricing sync is disabled via ATRACK_OPENROUTER_MODELS_URL=off")
 	}
@@ -661,9 +661,15 @@ func fetchOpenRouterPricingData() (map[string]ModelPrice, map[string]ModelPrice,
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return nil, nil, err
 	}
+	canonical, aliases := openRouterPriceMaps(payload)
+	return canonical, aliases, nil
+}
 
-	canonical := make(map[string]ModelPrice)
-	aliases := make(map[string]ModelPrice)
+// openRouterPriceMaps returns prices by OpenRouter id and by alias (id
+// without the provider prefix or "~").
+func openRouterPriceMaps(payload OpenRouterModelsResponse) (canonical, aliases map[string]ModelPrice) {
+	canonical = make(map[string]ModelPrice)
+	aliases = make(map[string]ModelPrice)
 	for _, entry := range payload.Data {
 		id := strings.ToLower(strings.TrimSpace(entry.ID))
 		if id == "" {
@@ -678,8 +684,7 @@ func fetchOpenRouterPricingData() (map[string]ModelPrice, map[string]ModelPrice,
 		canonical[id] = price
 		registerOpenRouterAlias(aliases, entry.ID, price)
 	}
-
-	return canonical, aliases, nil
+	return canonical, aliases
 }
 
 func sameModelPrice(a, b ModelPrice) bool {
@@ -797,7 +802,7 @@ func syncOpenRouterPricing(args []string) {
 		return
 	}
 
-	resetOpenRouterPricing()
+	resetRemotePrices()
 
 	fmt.Printf("OpenRouter pricing synced. Added: %d | Updated: %d | Unchanged: %d", added, updated, unchanged)
 	if len(missing) > 0 {
@@ -818,13 +823,10 @@ func findModelPrice(model string) (ModelPrice, bool) {
 			return price, true
 		}
 	}
-	prices := loadOpenRouterPricing()
-	for _, name := range openRouterNameCandidates(model) {
-		if price, ok := prices[name]; ok {
-			return price, true
-		}
+	if price, _, ok := remotePrice(model); ok {
+		return price, true
 	}
-	return ModelPrice{}, false
+	return builtinPrice(model)
 }
 
 func calculateLogCost(log LogEntry) (float64, bool) {
@@ -1431,7 +1433,7 @@ func resetAppData(skipConfirm bool) {
 		return
 	}
 
-	resetOpenRouterPricing()
+	resetRemotePrices()
 	fmt.Println("AgentTrack has been reset (logs deleted, config restored to defaults).")
 }
 

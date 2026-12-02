@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,8 +24,8 @@ func newPricingServer(t *testing.T) *pricingServer {
 	t.Helper()
 	isolateHome(t)
 	loadConfig()
-	resetOpenRouterPricing()
-	t.Cleanup(resetOpenRouterPricing)
+	resetRemotePrices()
+	t.Cleanup(resetRemotePrices)
 
 	ps := &pricingServer{}
 	ps.price.Store("0.000003")
@@ -67,7 +68,7 @@ func TestOpenRouterPricesAreCachedForADay(t *testing.T) {
 		t.Fatalf("%d fetches within the TTL, want 1", n)
 	}
 	if runtime.GOOS != "windows" {
-		if info, err := os.Stat(openRouterCachePath()); err != nil || info.Mode().Perm() != 0600 {
+		if info, err := os.Stat(priceSources[0].cachePath()); err != nil || info.Mode().Perm() != 0600 {
 			t.Fatalf("cache file mode %v (err %v)", info.Mode().Perm(), err)
 		}
 	}
@@ -163,9 +164,9 @@ func TestConfigSetCacheRate(t *testing.T) {
 }
 
 func resetMemOnly() {
-	openRouterMem.Lock()
-	openRouterMem.c = nil
-	openRouterMem.Unlock()
+	priceMem.Lock()
+	priceMem.c = nil
+	priceMem.Unlock()
 }
 
 func TestOpenRouterNameCandidates(t *testing.T) {
@@ -175,7 +176,7 @@ func TestOpenRouterNameCandidates(t *testing.T) {
 		"claude-opus-5-5[1m]":        "claude-opus-5.5",
 		"gpt-5":                      "gpt-5",
 	} {
-		got := openRouterNameCandidates(in)
+		got := modelNameCandidates(in)
 		if got[len(got)-1] != want {
 			t.Errorf("%s -> %v, want last %s", in, got, want)
 		}
@@ -190,5 +191,116 @@ func TestFindModelPriceMatchesClaudeCodeIDs(t *testing.T) {
 	config.Pricing.Models = nil
 	if _, ok := findModelPrice("claude-x-20990101"); !ok {
 		t.Fatal("dated id not found")
+	}
+}
+
+// jsonServer serves body and counts requests.
+func jsonServer(t *testing.T, body string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &hits
+}
+
+const liteLLMFixture = `{
+ "sample_spec": {"input_cost_per_token": 0.0},
+ "claude-opus-5-5": {"input_cost_per_token": 4e-06, "output_cost_per_token": 2e-05,
+   "cache_read_input_token_cost": 2e-07, "cache_creation_input_token_cost": 5e-06, "mode": "chat"},
+ "gemini/gemini-9-pro": {"input_cost_per_token": 1e-06, "output_cost_per_token": 8e-06},
+ "vertex_ai/gemini-9-pro": {"input_cost_per_token": 2e-06, "output_cost_per_token": 9e-06},
+ "text-embedding-x": {"input_cost_per_token": 1e-07, "output_cost_per_token": 0},
+ "image-model": {"output_cost_per_image": 0.04}
+}`
+
+func TestParseLiteLLMPrices(t *testing.T) {
+	p, err := parseLiteLLMPrices(strings.NewReader(liteLLMFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p["claude-opus-5-5"]; !near(got.InputPer1K, 0.004) || !near(got.OutputPer1K, 0.02) || !near(got.CacheReadPer1K, 0.0002) || !near(got.CacheWritePer1K, 0.005) {
+		t.Fatalf("claude-opus-5-5 = %+v", got)
+	}
+	// The short name comes from the first prefixed entry in sorted order.
+	if got := p["gemini-9-pro"]; !near(got.InputPer1K, 0.001) {
+		t.Fatalf("gemini-9-pro = %+v", got)
+	}
+	if _, ok := p["sample_spec"]; ok {
+		t.Fatal("sample_spec parsed as a model")
+	}
+	if _, ok := p["image-model"]; ok {
+		t.Fatal("a model without token prices was kept")
+	}
+}
+
+const modelsDevFixture = `{
+ "aaa-reseller": {"models": {"grok-9": {"cost": {"input": 9, "output": 9}}}},
+ "xai": {"models": {"grok-9": {"cost": {"input": 2, "output": 6, "cache_read": 0.5}}}},
+ "google-vertex": {"models": {"claude-x@20990101": {"cost": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75}}}},
+ "free": {"models": {"no-cost": {}}}
+}`
+
+func TestParseModelsDevPrices(t *testing.T) {
+	p, err := parseModelsDevPrices(strings.NewReader(modelsDevFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p["grok-9"]; !near(got.InputPer1K, 0.002) || !near(got.OutputPer1K, 0.006) || !near(got.CacheReadPer1K, 0.0005) {
+		t.Fatalf("grok-9 = %+v, want the first-party xai price", got)
+	}
+	if got := p["claude-x"]; !near(got.CacheWritePer1K, 0.00375) {
+		t.Fatalf("claude-x (from model@date) = %+v", got)
+	}
+	if _, ok := p["no-cost"]; ok {
+		t.Fatal("a model without cost was kept")
+	}
+}
+
+// Sources are tried in order and a later one is only fetched when the
+// earlier ones lack the model; with every source off, the built-in table
+// still prices well-known models.
+func TestFindModelPriceFallsThroughSources(t *testing.T) {
+	ps := newPricingServer(t) // OpenRouter: only claude-x
+	lite, liteHits := jsonServer(t, liteLLMFixture)
+	dev, devHits := jsonServer(t, modelsDevFixture)
+	t.Setenv("ATRACK_LITELLM_PRICES_URL", lite.URL)
+	t.Setenv("ATRACK_MODELSDEV_URL", dev.URL)
+	config.Pricing.Models = nil
+
+	if _, src, ok := remotePrice("claude-x"); !ok || src != "OpenRouter" || liteHits.Load() != 0 {
+		t.Fatalf("claude-x from %q (ok=%v), LiteLLM fetched %d times", src, ok, liteHits.Load())
+	}
+	if p, src, ok := remotePrice("claude-opus-5-5-20990101"); !ok || src != "LiteLLM" || !near(p.InputPer1K, 0.004) || devHits.Load() != 0 {
+		t.Fatalf("claude-opus-5-5 from %q (ok=%v)", src, ok)
+	}
+	if _, src, ok := remotePrice("grok-9"); !ok || src != "models.dev" {
+		t.Fatalf("grok-9 from %q (ok=%v)", src, ok)
+	}
+	_ = ps
+
+	t.Setenv("ATRACK_OPENROUTER_MODELS_URL", "off")
+	t.Setenv("ATRACK_LITELLM_PRICES_URL", "off")
+	t.Setenv("ATRACK_MODELSDEV_URL", "off")
+	p, ok := findModelPrice("claude-opus-5-5")
+	if !ok || p != builtinPrices["claude-opus-5-5"] {
+		t.Fatalf("built-in fallback = %+v (ok=%v)", p, ok)
+	}
+	if _, ok := findModelPrice("no-such-model"); ok {
+		t.Fatal("unknown model priced")
+	}
+}
+
+func TestBuiltinPricesAreSane(t *testing.T) {
+	if len(builtinPrices) < 30 {
+		t.Fatalf("only %d built-in prices", len(builtinPrices))
+	}
+	for name, p := range builtinPrices {
+		if name != strings.ToLower(name) || p.InputPer1K <= 0 || p.OutputPer1K < p.InputPer1K ||
+			p.CacheReadPer1K > p.InputPer1K || p.InputPer1K > 1 {
+			t.Errorf("%s: implausible price %+v", name, p)
+		}
 	}
 }

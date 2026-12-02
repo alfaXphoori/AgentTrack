@@ -13,7 +13,7 @@ import (
 // TestMain makes the whole package hermetic by default, so a test that forgets
 // isolateHome still cannot touch the real home or the network:
 //   - HOME / USERPROFILE / ATRACK_HOME point at a fresh temp dir
-//   - OpenRouter pricing sync is off (tests that need it serve a local URL)
+//   - remote price lists are off (tests that need one serve a local URL)
 //   - the Antigravity hook capture points into the temp dir
 //
 // Go's own cache locations are pinned first so `go build` inside tests still
@@ -43,6 +43,8 @@ func runHermetic(m *testing.M) int {
 	os.Setenv("USERPROFILE", home)
 	os.Setenv("ATRACK_HOME", filepath.Join(home, ".atrack"))
 	os.Setenv("ATRACK_OPENROUTER_MODELS_URL", "off")
+	os.Setenv("ATRACK_LITELLM_PRICES_URL", "off")
+	os.Setenv("ATRACK_MODELSDEV_URL", "off")
 	os.Setenv("ATRACK_AGY_HOOK_LOG", filepath.Join(home, "agy_statusline_capture.jsonl"))
 	return m.Run()
 }
