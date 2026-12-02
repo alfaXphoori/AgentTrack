@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/alfaXphoori/AgentTrack/internal/linereader"
 )
 
 // Antigravity's session transcript records no token usage. Its real per-request
@@ -89,7 +91,7 @@ func parseAntigravityHookLog(path string) map[string]AntigravityHookUsage {
 	}
 
 	last := map[string][4]int{} // dedup the same call's usage repeated across refreshes
-	lr := newLineReader(f, 0, 0)
+	lr := linereader.New(f, 0, 0)
 	for raw := range lr.Lines(f.Name()) {
 		var l line
 		if json.Unmarshal(raw, &l) != nil {

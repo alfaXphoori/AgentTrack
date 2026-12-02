@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/linereader"
 )
 
 var watcherStartTime = time.Now()
@@ -75,7 +77,7 @@ func runDetectGeminiModel(cwd, homeDir string) string {
 		if err != nil {
 			continue
 		}
-		lr := newLineReader(file, 0, 0)
+		lr := linereader.New(file, 0, 0)
 		var model string
 		for line := range lr.Lines(file.Name()) {
 			var data interface{}

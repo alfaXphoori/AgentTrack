@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/linereader"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
@@ -146,7 +147,7 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 	if _, err := f.Seek(from, 0); err != nil {
 		return parsed{}, err
 	}
-	lr := newLineReader(f, from, 0)
+	lr := linereader.New(f, from, 0)
 	snapshot := func() json.RawMessage {
 		b, _ := json.Marshal(c)
 		return b

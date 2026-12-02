@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/linereader"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
@@ -92,7 +93,7 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 	if _, err := f.Seek(from, 0); err != nil {
 		return nil, from, err
 	}
-	lr := newLineReader(f, from, 0)
+	lr := linereader.New(f, from, 0)
 
 	var turns []sourceTurn
 	var (
