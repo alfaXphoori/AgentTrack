@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -351,33 +350,6 @@ func TestTracker(t *testing.T) {
 	}
 	if !strings.Contains(out, "display.max_logs_view = 50") {
 		t.Fatalf("Config reset did not restore defaults: %s", out)
-	}
-}
-
-func TestReadLogsFromFileHandlesLongJSONLLine(t *testing.T) {
-	tmpDir := t.TempDir()
-	logPath := filepath.Join(tmpDir, "long.jsonl")
-	entry := LogEntry{
-		Timestamp: "2026-05-10 10:00:00",
-		Category:  "AutoLog",
-		Question:  strings.Repeat("q", 70*1024),
-		Answer:    "ok",
-	}
-
-	data, err := json.Marshal(entry)
-	if err != nil {
-		t.Fatalf("Failed to marshal entry: %v", err)
-	}
-	if err := os.WriteFile(logPath, append(data, '\n'), 0644); err != nil {
-		t.Fatalf("Failed to write log file: %v", err)
-	}
-
-	logs := readLogsFromFile(logPath)
-	if len(logs) != 1 {
-		t.Fatalf("Expected 1 log, got %d", len(logs))
-	}
-	if logs[0].Question != entry.Question {
-		t.Fatalf("Long question was not preserved")
 	}
 }
 

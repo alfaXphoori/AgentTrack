@@ -1,12 +1,9 @@
 package app
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"os"
@@ -21,7 +18,7 @@ import (
 
 	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
-	"github.com/gofrs/flock"
+	"github.com/alfaXphoori/AgentTrack/internal/storage"
 	"github.com/pkoukk/tiktoken-go"
 )
 
@@ -111,156 +108,6 @@ func loadConfig() {
 	}
 }
 
-func getLogPath(t time.Time) string {
-	if config.Storage.Rotation == "monthly" {
-		return filepath.Join(appDir, fmt.Sprintf("%s_%s.jsonl", config.Storage.LogFilePrefix, t.Format("2006_01")))
-	}
-	return filepath.Join(appDir, config.Storage.LogFilePrefix+".jsonl")
-}
-
-func getAllLogFiles() []string {
-	files, _ := filepath.Glob(filepath.Join(appDir, config.Storage.LogFilePrefix+"*.jsonl"))
-	sort.Strings(files)
-	return files
-}
-
-func getLogsFromAllFiles() []LogEntry {
-	var allLogs []LogEntry
-	files := getAllLogFiles()
-	for _, file := range files {
-		logs := readLogsFromFile(file)
-		for i := range logs {
-			logs[i].File = file
-		}
-		allLogs = append(allLogs, logs...)
-	}
-	for i := range allLogs {
-		allLogs[i].ID = i
-	}
-	return allLogs
-}
-
-func readLogsFromFile(path string) []LogEntry {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
-
-	var logs []LogEntry
-	scanner := bufio.NewScanner(file)
-	const maxLogLineSize = 10 * 1024 * 1024
-	scanner.Buffer(make([]byte, 0, 64*1024), maxLogLineSize)
-	for scanner.Scan() {
-		var entry LogEntry
-		if err := json.Unmarshal(scanner.Bytes(), &entry); err == nil {
-			logs = append(logs, entry)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		fmt.Printf("Warning: could not read %s: %v\n", path, err)
-	}
-	return logs
-}
-
-// fileHasSourceID reports whether any line of f carries source_id id.
-func fileHasSourceID(f *os.File, id string) (bool, error) {
-	key, err := json.Marshal(id)
-	if err != nil {
-		return false, err
-	}
-	needle := append([]byte(`"source_id":`), key...)
-	lr := newLineReader(io.NewSectionReader(f, 0, 1<<62), 0, 0)
-	for line := range lr.Lines(f.Name()) {
-		if bytes.Contains(line, needle) {
-			return true, nil
-		}
-	}
-	return false, lr.Err()
-}
-
-func appendLogToFile(path string, entry LogEntry) error {
-	fileLock := flock.New(path + ".lock")
-	err := fileLock.Lock()
-	if err != nil {
-		return err
-	}
-	defer fileLock.Unlock()
-
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, paths.PrivateFilePerm)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	// -------------------------------------------------------------------------
-	// Deduplication Logic: Check last entry to prevent double-saving
-	// -------------------------------------------------------------------------
-	if entry.SourceID != "" {
-		if seen, err := fileHasSourceID(f, entry.SourceID); err == nil && seen {
-			return nil // this turn is already in the file
-		}
-	}
-	info, err := f.Stat()
-	if err == nil && info.Size() > 0 {
-		// Read last 4KB to find the last line
-		bufSize := int64(4096)
-		if info.Size() < bufSize {
-			bufSize = info.Size()
-		}
-		buf := make([]byte, bufSize)
-		_, err := f.ReadAt(buf, info.Size()-bufSize)
-		if err == nil {
-			lines := strings.Split(strings.TrimSpace(string(buf)), "\n")
-			if len(lines) > 0 {
-				lastLine := lines[len(lines)-1]
-				var lastEntry LogEntry
-				if err := json.Unmarshal([]byte(lastLine), &lastEntry); err == nil {
-					// 1. Check for duplicate session activity (Watchers)
-					if entry.SessionID != "" && entry.SessionID == lastEntry.SessionID {
-						if entry.Question == lastEntry.Question && entry.Answer == lastEntry.Answer {
-							return nil // Skip duplicate
-						}
-					}
-					// 2. Check for duplicate manual logs within a very short window (1s)
-					if entry.SessionID == "" && entry.Message == lastEntry.Message && entry.Category == lastEntry.Category && entry.Question == lastEntry.Question && entry.Answer == lastEntry.Answer {
-						if entry.Timestamp == lastEntry.Timestamp {
-							return nil // Skip duplicate
-						}
-					}
-				}
-			}
-		}
-	}
-
-	data, err := json.Marshal(entry)
-	if err != nil {
-		return err
-	}
-
-	if _, err := f.Write(append(data, '\n')); err != nil {
-		return err
-	}
-	return nil
-}
-
-func saveLogsToFile(path string, logs []LogEntry) {
-	err := rewriteLogRecords(path, func([]logRecord) ([]logRecord, error) {
-		recs := make([]logRecord, 0, len(logs))
-		for _, e := range logs {
-			r, err := recordFor(e, nil)
-			if err != nil {
-				return nil, err
-			}
-			recs = append(recs, r)
-		}
-		return recs, nil
-	})
-	if err != nil {
-		fmt.Printf("Warning: could not write %s: %v\n", path, err)
-	}
-}
-
 func shortLogTime(timestamp string) string {
 	if len(timestamp) >= 16 {
 		return timestamp[11:16]
@@ -311,20 +158,6 @@ func normalizeTags(raw string) []string {
 	return tags
 }
 
-func logModel(log LogEntry) string {
-	if log.Model == "" {
-		return config.DefaultModel
-	}
-	return log.Model
-}
-
-func logCategory(log LogEntry) string {
-	if log.Category == "" {
-		return "General"
-	}
-	return log.Category
-}
-
 func parseDateOnly(value string) (time.Time, error) {
 	return time.ParseInLocation("2006-01-02", value, getConfigLocation())
 }
@@ -365,93 +198,6 @@ func parseDateFilters(args []string) (DateFilter, []string, error) {
 	}
 
 	return filter, remaining, nil
-}
-
-func logHasTag(log LogEntry, tag string) bool {
-	if tag == "" {
-		return true
-	}
-	tag = strings.ToLower(tag)
-	for _, existing := range log.Tags {
-		if strings.Contains(strings.ToLower(existing), tag) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchesKeyword(log LogEntry, keyword string) bool {
-	keyword = strings.ToLower(keyword)
-	if keyword == "" {
-		return true
-	}
-
-	fields := []string{
-		log.Message,
-		log.Question,
-		log.Answer,
-		logCategory(log),
-		logModel(log),
-	}
-	for _, tag := range log.Tags {
-		fields = append(fields, tag)
-	}
-
-	for _, field := range fields {
-		if strings.Contains(strings.ToLower(field), keyword) {
-			return true
-		}
-	}
-	return false
-}
-
-func matchesDateFilter(log LogEntry, filter DateFilter) bool {
-	if filter.Exact != "" && !strings.HasPrefix(log.Timestamp, filter.Exact) {
-		return false
-	}
-
-	if filter.From == nil && filter.To == nil {
-		return true
-	}
-
-	logTime, err := parseTimestamp(log.Timestamp)
-	if err != nil {
-		return false
-	}
-
-	if filter.From != nil && logTime.Before(*filter.From) {
-		return false
-	}
-	if filter.To != nil {
-		endOfDay := filter.To.Add(24*time.Hour - time.Nanosecond)
-		if logTime.After(endOfDay) {
-			return false
-		}
-	}
-	return true
-}
-
-func filterLogs(logs []LogEntry, filter FilterOptions) []LogEntry {
-	var filtered []LogEntry
-	for _, log := range logs {
-		if !matchesDateFilter(log, filter.DateFilter) {
-			continue
-		}
-		if filter.Keyword != "" && !matchesKeyword(log, filter.Keyword) {
-			continue
-		}
-		if filter.Model != "" && !strings.Contains(strings.ToLower(logModel(log)), strings.ToLower(filter.Model)) {
-			continue
-		}
-		if filter.Category != "" && !strings.Contains(strings.ToLower(logCategory(log)), strings.ToLower(filter.Category)) {
-			continue
-		}
-		if filter.Tag != "" && !logHasTag(log, filter.Tag) {
-			continue
-		}
-		filtered = append(filtered, log)
-	}
-	return filtered
 }
 
 func renderUsageSummary(itemLabel string, counts map[string]int) {
@@ -1098,37 +844,6 @@ func listLogs(dateFilter DateFilter) {
 	renderLogs(logs)
 }
 
-func sameTags(a []string, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if !strings.EqualFold(strings.TrimSpace(a[i]), strings.TrimSpace(b[i])) {
-			return false
-		}
-	}
-	return true
-}
-
-func logEntriesMatch(a LogEntry, b LogEntry) bool {
-	return a.Timestamp == b.Timestamp &&
-		a.Category == b.Category &&
-		a.Message == b.Message &&
-		a.Question == b.Question &&
-		a.Answer == b.Answer &&
-		a.Workspace == b.Workspace &&
-		strings.EqualFold(logModel(a), logModel(b)) &&
-		a.TokensIn == b.TokensIn &&
-		a.TokensOut == b.TokensOut &&
-		a.IsEstimated == b.IsEstimated &&
-		a.Duration == b.Duration &&
-		a.SessionID == b.SessionID &&
-		a.Cost == b.Cost &&
-		a.Status == b.Status &&
-		sameTags(a.ToolsUsed, b.ToolsUsed) &&
-		sameTags(a.Tags, b.Tags)
-}
-
 // resolveLogIndex maps an ID shown by `atrack list`/`search` to the file that
 // holds the entry and the entry itself.
 func resolveLogIndex(index int) (string, LogEntry, error) {
@@ -1163,8 +878,8 @@ func deleteLog(index int) {
 		return
 	}
 
-	err = rewriteLogRecords(path, func(recs []logRecord) ([]logRecord, error) {
-		i := findLogRecord(recs, target)
+	err = storage.Rewrite(path, func(recs []storage.Record) ([]storage.Record, error) {
+		i := storage.FindRecord(recs, target, config.DefaultModel)
 		if i < 0 {
 			return nil, errLogEntryMoved
 		}
@@ -1222,12 +937,12 @@ func editLog(index int, args []string) {
 		return
 	}
 
-	err = rewriteLogRecords(path, func(recs []logRecord) ([]logRecord, error) {
-		i := findLogRecord(recs, target)
+	err = storage.Rewrite(path, func(recs []storage.Record) ([]storage.Record, error) {
+		i := storage.FindRecord(recs, target, config.DefaultModel)
 		if i < 0 {
 			return nil, errLogEntryMoved
 		}
-		r, err := recordFor(updated, recs[i].raw)
+		r, err := storage.RecordFor(updated, recs[i].Raw)
 		if err != nil {
 			return nil, err
 		}
@@ -1245,7 +960,7 @@ func clearLogs() {
 	loadConfig()
 	files := getAllLogFiles()
 	for _, file := range files {
-		if err := rewriteLogRecords(file, func([]logRecord) ([]logRecord, error) { return nil, nil }); err != nil {
+		if err := storage.Rewrite(file, func([]storage.Record) ([]storage.Record, error) { return nil, nil }); err != nil {
 			fmt.Printf("Warning: could not clear %s: %v\n", file, err)
 		}
 	}

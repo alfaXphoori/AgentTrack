@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -98,64 +96,6 @@ func regexpID(out string, id int) bool {
 		}
 	}
 	return false
-}
-
-// A watcher appending while a delete rewrites the file must not lose entries.
-func TestRewriteLogFileDoesNotLoseConcurrentAppends(t *testing.T) {
-	path := seedLogs(t, "keep0", "drop", "keep1")
-
-	const appends = 40
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < appends; i++ {
-			e := LogEntry{Timestamp: "2026-05-01 11:00:00", Category: "AutoLog", Message: fmt.Sprintf("append-%d", i)}
-			if err := appendLogToFile(path, e); err != nil {
-				t.Errorf("append: %v", err)
-			}
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for i := 0; i < appends; i++ {
-			err := rewriteLogRecords(path, func(l []logRecord) ([]logRecord, error) {
-				var out []logRecord
-				for _, r := range l {
-					if r.entry.Message != "drop" {
-						out = append(out, r)
-					}
-				}
-				return out, nil
-			})
-			if err != nil {
-				t.Errorf("rewrite: %v", err)
-			}
-		}
-	}()
-	wg.Wait()
-
-	logs := readLogsFromFile(path)
-	if len(logs) != 2+appends {
-		t.Fatalf("got %d entries, want %d (appends lost during rewrite)", len(logs), 2+appends)
-	}
-	leftovers, _ := filepath.Glob(path + ".tmp-*")
-	if len(leftovers) != 0 {
-		t.Fatalf("temp files left behind: %v", leftovers)
-	}
-}
-
-func TestRewriteLogFileKeepsFileOnError(t *testing.T) {
-	path := seedLogs(t, "a", "b")
-	before, _ := os.ReadFile(path)
-	err := rewriteLogRecords(path, func([]logRecord) ([]logRecord, error) { return nil, errLogEntryMoved })
-	if err == nil {
-		t.Fatal("expected error")
-	}
-	after, _ := os.ReadFile(path)
-	if !bytes.Equal(before, after) {
-		t.Fatal("file changed although modify failed")
-	}
 }
 
 // Lines a rewrite does not touch stay byte-for-byte, including fields this

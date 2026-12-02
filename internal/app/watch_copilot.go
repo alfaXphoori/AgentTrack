@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/linereader"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/gofrs/flock"
 )
@@ -126,7 +127,7 @@ func copilotSession(f *os.File) (sessionID string, requests []map[string]interfa
 	if _, err := f.Seek(0, 0); err != nil {
 		return "", nil, err
 	}
-	lr := newLineReader(f, 0, 0)
+	lr := linereader.New(f, 0, 0)
 	var state interface{}
 	for {
 		line, _, complete, err := lr.Next()
@@ -298,7 +299,7 @@ func fileURIPath(uri string) string {
 func copilotSessionIDOf(path string) string {
 	if f, err := os.Open(path); err == nil {
 		defer f.Close()
-		lr := newLineReader(f, 0, 0)
+		lr := linereader.New(f, 0, 0)
 		if line, _, complete, err := lr.Next(); err == nil && complete {
 			var rec struct {
 				Kind float64 `json:"kind"`

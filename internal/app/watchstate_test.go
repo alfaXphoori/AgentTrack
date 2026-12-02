@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/linereader"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
@@ -42,7 +43,7 @@ func newFakeSource(t *testing.T) *fakeSource {
 			if _, err := f.Seek(from, 0); err != nil {
 				return parsed{}, err
 			}
-			lr := newLineReader(f, from, 0)
+			lr := linereader.New(f, from, 0)
 			var turns []sourceTurn
 			for {
 				line, start, complete, err := lr.Next()
