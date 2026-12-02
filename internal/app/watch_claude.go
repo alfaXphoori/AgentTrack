@@ -104,9 +104,7 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 		}
 		hasContent := len(answer) > 0 || outTokens > 0
 		summary := strings.Join(answer, "\n")
-		if len(summary) > 100 {
-			summary = summary[:100]
-		}
+		summary = clipUTF8(summary, 100)
 		if model == "" {
 			model = "claude-cli"
 		}

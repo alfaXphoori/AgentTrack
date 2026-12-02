@@ -142,9 +142,7 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 		hasContent := len(answer) > 0 || hasUsage || (sawTokenCount && sessionTotal.output > 0)
 
 		summary := strings.Join(answer, "\n")
-		if len(summary) > 100 {
-			summary = summary[:100]
-		}
+		summary = clipUTF8(summary, 100)
 		m := turnModel
 		if m == "" {
 			m = "codex-cli"
