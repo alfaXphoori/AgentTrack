@@ -1,4 +1,7 @@
-package app
+// Package watch is the engine the tool watchers share: it follows
+// append-only session files, remembers per file what was already logged, and
+// hands each new turn to the tool's Log function.
+package watch
 
 import (
 	"crypto/sha256"
@@ -11,8 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
-	"github.com/alfaXphoori/AgentTrack/internal/pricing"
 )
 
 // ---------------------------------------------------------------------------
@@ -33,13 +36,18 @@ import (
 // State lives at <appDir>/state/v2/<tool>/<sha256(path)[:32]>.json.
 // ---------------------------------------------------------------------------
 
+// StartTime is when this process started; a file last changed before it is
+// history (primed, not logged) when the watcher first sees it.
+var StartTime = time.Now()
+
 const (
 	watchStateVersion = 2
 	watchHeadLen      = 4096
 	maxEmittedIDs     = 512
 )
 
-type watchState struct {
+// State is what a watcher remembers about one file.
+type State struct {
 	Version int    `json:"version"`
 	Path    string `json:"path"`
 	Size    int64  `json:"size"`
@@ -67,12 +75,13 @@ func watchStatePath(tool, path string) string {
 	return filepath.Join(paths.AppDir(), "state", "v2", tool, hex.EncodeToString(sum[:])[:32]+".json")
 }
 
-func loadWatchState(tool, path string) (*watchState, bool) {
+// LoadState returns the saved state of path for tool, if there is one.
+func LoadState(tool, path string) (*State, bool) {
 	data, err := os.ReadFile(watchStatePath(tool, path))
 	if err != nil {
 		return nil, false
 	}
-	var st watchState
+	var st State
 	if json.Unmarshal(data, &st) != nil || st.Version != watchStateVersion || st.Path != path {
 		return nil, false
 	}
@@ -80,7 +89,7 @@ func loadWatchState(tool, path string) (*watchState, bool) {
 }
 
 // save writes the state atomically (temp file + rename), private to the user.
-func (st *watchState) save(tool string) error {
+func (st *State) save(tool string) error {
 	p := watchStatePath(tool, st.Path)
 	if err := os.MkdirAll(filepath.Dir(p), paths.PrivateDirPerm); err != nil {
 		return err
@@ -108,7 +117,7 @@ func (st *watchState) save(tool string) error {
 	return os.Rename(tmp.Name(), p)
 }
 
-func (st *watchState) hasEmitted(id string) bool {
+func (st *State) hasEmitted(id string) bool {
 	for _, e := range st.Emitted {
 		if e == id {
 			return true
@@ -129,8 +138,8 @@ func fileHead(f *os.File, n int) (int, string) {
 // Append-only sources
 // ---------------------------------------------------------------------------
 
-// sourceTurn is one exchange found by a parser.
-type sourceTurn struct {
+// Turn is one exchange found by a parser.
+type Turn struct {
 	ID    string // stable within the file (record UUID, or "@<offset>")
 	Start int64  // offset of the turn's first line
 	// Done: the turn's end was seen, so the resume offset may move past it.
@@ -144,39 +153,39 @@ type sourceTurn struct {
 	Legacy bool
 	// Carry is the parser state just before Start, needed to resume there.
 	Carry json.RawMessage
-	Entry LogEntry
+	Entry model.LogEntry
 }
 
-// parsed is what a parser found from some offset on.
-type parsed struct {
-	Turns []sourceTurn
+// Parsed is what a parser found from some offset on.
+type Parsed struct {
+	Turns []Turn
 	End   int64           // offset after the last complete line read
 	Carry json.RawMessage // parser state at End
 }
 
-func (t sourceTurn) emittable(idle bool) bool { return t.Done || (idle && t.Ready) }
+func (t Turn) emittable(idle bool) bool { return t.Done || (idle && t.Ready) }
 
-// appendSource drives a watcher for append-only session files (JSONL
+// Source drives a watcher for append-only session files (JSONL
 // transcripts). Parse must be pure: read f from offset `from`, starting from
 // parser state carry (nil at offset 0), and return the turns that start there
 // or later.
-type appendSource struct {
+type Source struct {
 	Tool      string // state namespace, e.g. "claude"
 	IdleAfter time.Duration
-	Parse     func(f *os.File, from int64, carry json.RawMessage) (parsed, error)
+	Parse     func(f *os.File, from int64, carry json.RawMessage) (Parsed, error)
 
 	// Legacy .logged count for path, for one-time migration and so a
 	// downgrade keeps working. Either may be nil.
 	LegacyCount     func(path string) (int, bool)
 	SaveLegacyCount func(path string, n int)
 
-	// Log writes one turn. Defaults to addLog.
-	Log func(LogEntry)
+	// Log writes one turn (see Env.LogTurn); nil logs nothing.
+	Log func(model.LogEntry)
 
 	// Adjust, if set, may rewrite the entries of one pass before they are
 	// logged (e.g. attach usage known only per pass). prior is true when the
 	// session had been seen before this pass.
-	Adjust func(path string, batch []LogEntry, prior bool)
+	Adjust func(path string, batch []model.LogEntry, prior bool)
 	// OnPrime, if set, runs after path's history was marked as handled.
 	OnPrime func(path string)
 	// PrimeFirstSight marks a file seen for the first time (no v2 or legacy
@@ -187,7 +196,7 @@ type appendSource struct {
 }
 
 // process logs the new turns of one session file and updates its state.
-func (src appendSource) process(path string) {
+func (src Source) Process(path string) {
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -199,14 +208,14 @@ func (src appendSource) process(path string) {
 	}
 	idle := time.Since(info.ModTime()) > src.IdleAfter
 
-	st, ok := loadWatchState(src.Tool, path)
+	st, ok := LoadState(src.Tool, path)
 	switch {
 	case ok && st.Size == info.Size() && st.ModTime == info.ModTime().UnixNano() && st.Idle == idle:
 		return // nothing changed since the last pass
 	case ok && src.rewritten(st, f, info):
 		// Rewritten or truncated in place: what was logged cannot be matched
 		// to what is there now. Prefer missing a turn to logging one twice.
-		src.prime(path)
+		src.Prime(path)
 		return
 	case ok:
 		// Normal incremental pass below.
@@ -214,18 +223,18 @@ func (src appendSource) process(path string) {
 		if n, legacy := src.legacy(path); legacy {
 			st = src.migrate(f, path, n)
 			ok = n > 0
-		} else if src.PrimeFirstSight || info.ModTime().Before(watcherStartTime) {
-			src.prime(path) // history from before the watcher started
+		} else if src.PrimeFirstSight || info.ModTime().Before(StartTime) {
+			src.Prime(path) // history from before the watcher started
 			return
 		} else {
-			st = &watchState{Version: watchStateVersion, Path: path}
+			st = &State{Version: watchStateVersion, Path: path}
 		}
 	}
 	src.advance(f, info, st, idle, false, ok)
 }
 
 // prime marks everything currently in path as handled without logging it.
-func (src appendSource) prime(path string) {
+func (src Source) Prime(path string) {
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -235,27 +244,27 @@ func (src appendSource) prime(path string) {
 	if err != nil {
 		return
 	}
-	st := &watchState{Version: watchStateVersion, Path: path}
+	st := &State{Version: watchStateVersion, Path: path}
 	src.advance(f, info, st, true, true, false)
 	if src.OnPrime != nil {
 		src.OnPrime(path)
 	}
 }
 
-// primeHistory primes path unless all is false and the watcher already has
+// PrimeHistory primes path unless all is false and the watcher already has
 // state for it (v2 or pre-v2). Such a file needs no priming: its turns are
 // tracked by ID, so the watcher logs only those it has not logged, and a turn
 // that was still open finishes and is logged as usual instead of being lost.
-func (src appendSource) primeHistory(path string, all bool) {
-	if !all && src.known(path) {
+func (src Source) PrimeHistory(path string, all bool) {
+	if !all && src.Known(path) {
 		return
 	}
-	src.prime(path)
+	src.Prime(path)
 }
 
 // known reports whether the watcher has state for path.
-func (src appendSource) known(path string) bool {
-	if _, ok := loadWatchState(src.Tool, path); ok {
+func (src Source) Known(path string) bool {
+	if _, ok := LoadState(src.Tool, path); ok {
 		return true
 	}
 	_, ok := src.legacy(path)
@@ -265,8 +274,8 @@ func (src appendSource) known(path string) bool {
 // migrate builds v2 state for a session the pre-v2 watcher had counted n
 // turns of: every turn up to and including the n-th counted one is marked as
 // handled. If the file has fewer than n such turns, all turns are marked.
-func (src appendSource) migrate(f *os.File, path string, n int) *watchState {
-	st := &watchState{Version: watchStateVersion, Path: path}
+func (src Source) migrate(f *os.File, path string, n int) *State {
+	st := &State{Version: watchStateVersion, Path: path}
 	if n <= 0 {
 		return st
 	}
@@ -289,7 +298,7 @@ func (src appendSource) migrate(f *os.File, path string, n int) *watchState {
 
 // advance parses from st.Offset, logs turns not yet handled (unless markOnly),
 // moves the offset past finished turns and saves the state.
-func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, idle, markOnly, prior bool) {
+func (src Source) advance(f *os.File, info os.FileInfo, st *State, idle, markOnly, prior bool) {
 	res, err := src.Parse(f, st.Offset, st.Carry)
 	if err != nil {
 		return
@@ -297,10 +306,10 @@ func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, id
 	turns := res.Turns
 	logf := src.Log
 	if logf == nil {
-		logf = addLog
+		logf = func(model.LogEntry) {}
 	}
 
-	var batch []LogEntry
+	var batch []model.LogEntry
 	for _, t := range turns {
 		if !(markOnly || t.emittable(idle)) || st.hasEmitted(t.ID) {
 			continue
@@ -363,7 +372,7 @@ func (src appendSource) advance(f *os.File, info os.FileInfo, st *watchState, id
 }
 
 // rewritten reports whether the file no longer extends what was last seen.
-func (src appendSource) rewritten(st *watchState, f *os.File, info os.FileInfo) bool {
+func (src Source) rewritten(st *State, f *os.File, info os.FileInfo) bool {
 	if info.Size() < st.Offset || info.Size() < int64(st.HeadLen) {
 		return true
 	}
@@ -374,15 +383,15 @@ func (src appendSource) rewritten(st *watchState, f *os.File, info os.FileInfo) 
 	return got != st.HeadLen || sum != st.HeadSHA
 }
 
-func (src appendSource) legacy(path string) (int, bool) {
+func (src Source) legacy(path string) (int, bool) {
 	if src.LegacyCount == nil {
 		return 0, false
 	}
 	return src.LegacyCount(path)
 }
 
-// clipUTF8 shortens s to at most n bytes without splitting a UTF-8 character.
-func clipUTF8(s string, n int) string {
+// ClipUTF8 shortens s to at most n bytes without splitting a UTF-8 character.
+func ClipUTF8(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
@@ -390,22 +399,4 @@ func clipUTF8(s string, n int) string {
 		n--
 	}
 	return s[:n]
-}
-
-// addWatcherLog prices and writes one entry a watcher read from a transcript.
-func addWatcherLog(entry LogEntry) {
-	entry.FromWatcher = true
-	// A long-running watcher prices each entry with the prices saved now.
-	if cost, ok := pricing.LogCost(readConfig(), entry); ok {
-		entry.Cost = cost
-	}
-	addLog(entry)
-}
-
-// logAutoTurn returns a Log function that writes the entry and reports it.
-func logAutoTurn(label string) func(LogEntry) {
-	return func(entry LogEntry) {
-		addWatcherLog(entry)
-		fmt.Printf("✅ Logged %s: %.50s...\n", label, entry.Question)
-	}
 }

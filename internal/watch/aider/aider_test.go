@@ -1,4 +1,4 @@
-package app
+package aider
 
 import (
 	"os"
@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/watchtest"
 )
 
 // aiderHistory builds a history file the way aider/io.py writes one.
@@ -51,18 +55,17 @@ func aiderFixture() string {
 type aiderRun struct {
 	t      *testing.T
 	path   string
-	src    appendSource
-	logged []LogEntry
+	src    watch.Source
+	logged []model.LogEntry
 }
 
 func newAiderRun(t *testing.T) *aiderRun {
 	t.Helper()
-	home := isolateHome(t)
-	loadConfig()
+	home := watchtest.IsolateHome(t)
 	ws := filepath.Join(home, "proj")
 	os.MkdirAll(ws, 0755)
-	r := &aiderRun{t: t, path: filepath.Join(ws, aiderHistoryName), src: aiderSource()}
-	r.src.Log = func(e LogEntry) { r.logged = append(r.logged, e) }
+	r := &aiderRun{t: t, path: filepath.Join(ws, aiderHistoryName), src: Source(watchtest.Env(t))}
+	r.src.Log = func(e model.LogEntry) { r.logged = append(r.logged, e) }
 	return r
 }
 
@@ -91,9 +94,9 @@ const aiderWant = "explain main\nin two lines|Main starts the server.|anthropic/
 func TestAiderParsesRealHistoryFormat(t *testing.T) {
 	r := newAiderRun(t)
 	r.add("")
-	r.src.process(r.path) // first sight: primed (empty)
+	r.src.Process(r.path) // first sight: primed (empty)
 	r.add(aiderFixture())
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	// The last turn is open until the next input or idle.
 	want := aiderWant[:strings.LastIndex(aiderWant, "\n")]
 	if r.got() != want {
@@ -101,12 +104,12 @@ func TestAiderParsesRealHistoryFormat(t *testing.T) {
 	}
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(r.path, old, old)
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	if r.got() != aiderWant {
 		t.Fatalf("after idle:\n%s\nwant:\n%s", r.got(), aiderWant)
 	}
 	e := r.logged[0]
-	if e.Workspace != filepath.Dir(r.path) || !e.IsEstimated || !strings.HasPrefix(e.SourceID, "aider:") ||
+	if e.Workspace != filepath.Dir(r.path) || !e.IsEstimated || e.TokensIn == 0 || e.TokensIn != watchtest.EstimateTokens(e.Question) || !strings.HasPrefix(e.SourceID, "aider:") ||
 		strings.Contains(e.SourceID, "proj") {
 		t.Fatalf("entry = %+v", e)
 	}
@@ -118,14 +121,14 @@ func TestAiderParsesRealHistoryFormat(t *testing.T) {
 func TestAiderIncrementalMatchesWholeFile(t *testing.T) {
 	r := newAiderRun(t)
 	r.add("")
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	for _, line := range strings.SplitAfter(aiderFixture(), "\n") {
 		r.add(line)
-		r.src.process(r.path)
+		r.src.Process(r.path)
 	}
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(r.path, old, old)
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	if r.got() != aiderWant {
 		t.Fatalf("logged:\n%s\nwant:\n%s", r.got(), aiderWant)
 	}
@@ -136,14 +139,26 @@ func TestAiderIncrementalMatchesWholeFile(t *testing.T) {
 func TestAiderPrimesHistoryOnFirstSight(t *testing.T) {
 	r := newAiderRun(t)
 	r.add(aiderFixture())
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	if len(r.logged) != 0 {
 		t.Fatalf("history logged on first sight: %s", r.got())
 	}
 	r.add((&aiderHistory{}).user("next").ai("ok").user("after").String())
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	// "add tests" was still open when primed: marked, not logged later.
 	if r.got() != "next|ok|gpt-4.1" {
 		t.Fatalf("logged:\n%s", r.got())
+	}
+}
+
+// The watcher follows every workspace in the log, plus the current directory,
+// each once.
+func TestAiderWorkspacesComeFromTheLog(t *testing.T) {
+	env := watch.Env{Logs: func() []model.LogEntry {
+		return []model.LogEntry{{Workspace: "/a"}, {Workspace: ""}, {Workspace: "/b"}, {Workspace: "/a"}}
+	}}
+	cwd, _ := os.Getwd()
+	if got, want := strings.Join(aiderWorkspaces(env), ","), "/a,/b,"+cwd; got != want {
+		t.Fatalf("workspaces = %s, want %s", got, want)
 	}
 }

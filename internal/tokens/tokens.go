@@ -1,13 +1,16 @@
-package app
+// Package tokens counts tokens offline with the embedded cl100k_base table.
+package tokens
 
 import (
 	_ "embed"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"path"
 	"strconv"
 	"strings"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/pkoukk/tiktoken-go"
 )
 
@@ -51,4 +54,18 @@ func (embeddedBpeLoader) LoadTiktokenBpe(file string) (map[string]int, error) {
 
 func init() {
 	tiktoken.SetBpeLoader(embeddedBpeLoader{})
+}
+
+// Estimate returns the number of tokens in text, or 0 when estimation is
+// off in cfg.
+func Estimate(text string, cfg model.TokenEstimationConfig) int {
+	if text == "" || !cfg.Enabled {
+		return 0
+	}
+	tke, err := tiktoken.GetEncoding("cl100k_base")
+	if err != nil {
+		return int(math.Ceil(float64(len(text)) / cfg.CharsPerToken))
+	}
+	token := tke.Encode(text, nil, nil)
+	return len(token)
 }

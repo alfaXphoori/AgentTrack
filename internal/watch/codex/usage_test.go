@@ -1,4 +1,4 @@
-package app
+package codex
 
 import (
 	"fmt"
@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/watchtest"
 )
 
 func codexTokenCount(in, cached, out int) string {
@@ -15,18 +19,18 @@ func codexTokenCount(in, cached, out int) string {
 
 // codexTurnsIn parses a whole rollout and returns the turns the old watcher
 // would have counted (finished, with content).
-func codexTurnsIn(t *testing.T, path string) []sourceTurn {
+func codexTurnsIn(t *testing.T, path string) []watch.Turn {
 	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	res, err := parseCodexTurns(f, 0, nil, "sess")
+	res, err := parseCodexTurns(f, 0, nil, "sess", watchtest.EstimateTokens)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var out []sourceTurn
+	var out []watch.Turn
 	for _, tr := range res.Turns {
 		if tr.Legacy {
 			out = append(out, tr)
@@ -40,7 +44,7 @@ type codexTok struct {
 	estimated      bool
 }
 
-func codexTokOf(e LogEntry) codexTok {
+func codexTokOf(e model.LogEntry) codexTok {
 	return codexTok{e.TokensIn, e.CacheTokens, e.TokensOut, e.IsEstimated}
 }
 
@@ -100,8 +104,7 @@ func TestParseCodexTurnsUsesPerTurnUsage(t *testing.T) {
 }
 
 func TestProcessCodexFileLogsBilledUsage(t *testing.T) {
-	home := isolateHome(t)
-	loadConfig()
+	home := watchtest.IsolateHome(t)
 	path := filepath.Join(home, "rollout.jsonl")
 	lines := []string{
 		codexEvent("user_message", "q1"),
@@ -117,9 +120,9 @@ func TestProcessCodexFileLogsBilledUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	codexSource().process(path)
+	Source(watchtest.Env(t)).Process(path)
 
-	logs := getLogsFromAllFiles()
+	logs := watchtest.Logs()
 	if len(logs) != 2 {
 		t.Fatalf("got %d entries, want 2", len(logs))
 	}
@@ -166,5 +169,18 @@ func TestParseCodexTurnsCountMatchesLegacyRule(t *testing.T) {
 	)
 	if turns = codexTurnsIn(t, p); len(turns) != 2 {
 		t.Fatalf("got %d turns, want 2", len(turns))
+	}
+}
+
+// A turn without token_count events is estimated from its question.
+func TestCodexTurnWithoutUsageIsEstimated(t *testing.T) {
+	r := newCodexRun(t)
+	r.appendLines(codexEvent("user_message", "how do I sort a map"), codexEvent("agent_message", "a1"), codexEvent("task_complete", ""))
+	r.src.Process(r.path)
+	if len(r.logged) != 1 {
+		t.Fatalf("logged %d entries", len(r.logged))
+	}
+	if e := r.logged[0]; !e.IsEstimated || e.TokensIn == 0 || e.TokensIn != watchtest.EstimateTokens("how do I sort a map") {
+		t.Fatalf("entry = %+v, want TokensIn estimated from the question", e)
 	}
 }

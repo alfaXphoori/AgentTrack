@@ -1,4 +1,4 @@
-package app
+package gemini
 
 import (
 	"os"
@@ -9,8 +9,8 @@ import (
 
 func TestGemitrack(t *testing.T) {
 	cwd, _ := os.Getwd()
-	// The scripts directory is at the project root, two levels up from cmd/atrack
-	root := filepath.Join(cwd, "..", "..")
+	// The scripts directory is at the project root, three levels up.
+	root := filepath.Join(cwd, "..", "..", "..")
 
 	// Check gemitrack.sh exists and is executable
 	scriptPath := filepath.Join(root, "scripts", "gemiatrack.sh")
@@ -62,7 +62,7 @@ func TestGemitrack(t *testing.T) {
 	os.WriteFile(sessionFile, []byte(sessionData), 0644)
 
 	// Run the Go model-detection snippet
-	detected := runDetectGeminiModel(cwd, tmpHome)
+	detected := detectModel(cwd, tmpHome)
 
 	if detected != "gemini-test-model-preview" {
 		t.Fatalf("Model detection returned %q, want %q", detected, "gemini-test-model-preview")

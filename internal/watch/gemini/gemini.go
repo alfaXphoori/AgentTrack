@@ -1,4 +1,4 @@
-package app
+package gemini
 
 import (
 	"encoding/json"
@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/alfaXphoori/AgentTrack/internal/linereader"
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
 	"github.com/gofrs/flock"
 )
 
@@ -133,7 +135,7 @@ func readGeminiRecord(d map[string]interface{}, c *geminiCarry) (geminiRecord, b
 }
 
 // parseGeminiTurns reads a Gemini or Antigravity transcript from offset from.
-func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string) (parsed, error) {
+func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string) (watch.Parsed, error) {
 	var c geminiCarry
 	if len(carry) > 0 {
 		_ = json.Unmarshal(carry, &c)
@@ -145,7 +147,7 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 		c.AgyModel = "agy"
 	}
 	if _, err := f.Seek(from, 0); err != nil {
-		return parsed{}, err
+		return watch.Parsed{}, err
 	}
 	lr := linereader.New(f, from, 0)
 	snapshot := func() json.RawMessage {
@@ -153,7 +155,7 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 		return b
 	}
 
-	var turns []sourceTurn
+	var turns []watch.Turn
 	var (
 		hasQuestion bool
 		q           geminiRecord
@@ -169,9 +171,9 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 		if !hasQuestion {
 			return
 		}
-		model := aModel
-		if model == "" {
-			model = c.LastModel
+		modelName := aModel
+		if modelName == "" {
+			modelName = c.LastModel
 		}
 		if aModel != "" {
 			c.LastModel = aModel
@@ -189,7 +191,7 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 				break
 			}
 		}
-		summary = clipUTF8(summary, 150)
+		summary = watch.ClipUTF8(summary, 150)
 		id := q.id
 		if id == "" {
 			id = fmt.Sprintf("@%d", start)
@@ -198,7 +200,7 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 		if !q.ts.IsZero() {
 			ts = q.ts.Format(time.RFC3339Nano)
 		}
-		turns = append(turns, sourceTurn{
+		turns = append(turns, watch.Turn{
 			ID:     id,
 			Start:  start,
 			Done:   superseded,
@@ -206,12 +208,12 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 			Skip:   !hasAnswer,
 			Legacy: hasAnswer, // the old watcher counted every prompt that got a reply
 			Carry:  startCarry,
-			Entry: LogEntry{
+			Entry: model.LogEntry{
 				Timestamp:   ts,
 				Category:    "AutoLog",
 				Question:    q.text,
 				Answer:      summary,
-				Model:       model,
+				Model:       modelName,
 				TokensIn:    max(1, len(q.text)/4),
 				TokensOut:   max(1, len(ans)/4),
 				IsEstimated: true, // len/4 estimate unless hook usage is attached
@@ -275,30 +277,31 @@ func parseGeminiTurns(f *os.File, from int64, carry json.RawMessage, key string)
 		}
 	}
 	closeTurn(false)
-	return parsed{Turns: turns, End: lr.Offset(), Carry: snapshot()}, lr.Err()
+	return watch.Parsed{Turns: turns, End: lr.Offset(), Carry: snapshot()}, lr.Err()
 }
 
-func geminiSource() appendSource {
+// Source returns the watch.Source for gemini session files.
+func Source(env watch.Env) watch.Source {
 	stateDir := paths.WatcherStateDir(geminiLegacyStateName)
-	return appendSource{
+	return watch.Source{
 		Tool:      "gemini",
 		IdleAfter: geminiIdleAfter,
-		Parse: func(f *os.File, from int64, carry json.RawMessage) (parsed, error) {
+		Parse: func(f *os.File, from int64, carry json.RawMessage) (watch.Parsed, error) {
 			return parseGeminiTurns(f, from, carry, geminiStateKey(f.Name()))
 		},
 		LegacyCount: func(path string) (int, bool) {
-			return readLoggedCount(filepath.Join(stateDir, geminiStateKey(path)+".logged"))
+			return watch.ReadLoggedCount(filepath.Join(stateDir, geminiStateKey(path)+".logged"))
 		},
 		SaveLegacyCount: func(path string, n int) {
 			_ = os.WriteFile(filepath.Join(stateDir, geminiStateKey(path)+".logged"), []byte(fmt.Sprintf("%d", n)), paths.PrivateFilePerm)
 		},
-		Adjust: func(path string, batch []LogEntry, prior bool) {
+		Adjust: func(path string, batch []model.LogEntry, prior bool) {
 			attachAgyHookUsage(stateDir, path, batch, prior)
 		},
 		OnPrime: func(path string) {
 			markAgyHookBaseline(stateDir, geminiStateKey(path), agyBrainSessionID(path))
 		},
-		Log: logGeminiTurn,
+		Log: logTurn(env),
 	}
 }
 
@@ -306,7 +309,7 @@ func geminiSource() appendSource {
 // Antigravity statusLine hook capture (no-op when there is none). Only usage
 // added since the last logged turn is attributed, all of it to the newest turn
 // of the pass, so per-session sums match the hook total.
-func attachAgyHookUsage(stateDir, path string, batch []LogEntry, prior bool) {
+func attachAgyHookUsage(stateDir, path string, batch []model.LogEntry, prior bool) {
 	already := 0
 	if prior {
 		already = 1
@@ -333,11 +336,15 @@ func attachAgyHookUsage(stateDir, path string, batch []LogEntry, prior bool) {
 	}
 }
 
-func logGeminiTurn(entry LogEntry) {
-	addWatcherLog(entry)
-	q := entry.Question
-	q = clipUTF8(q, 60)
-	fmt.Printf("✅ [%s] [%.2fs] %s\n", entry.Model, entry.Duration, q)
+// logTurn returns a Log function that writes the entry and reports it with
+// its model and duration.
+func logTurn(env watch.Env) func(model.LogEntry) {
+	return func(entry model.LogEntry) {
+		env.Write(entry)
+		q := entry.Question
+		q = watch.ClipUTF8(q, 60)
+		fmt.Printf("✅ [%s] [%.2fs] %s\n", entry.Model, entry.Duration, q)
+	}
 }
 
 func geminiSessionFiles(home string) []string {
@@ -366,15 +373,17 @@ func geminiSessionFiles(home string) []string {
 	return all
 }
 
-// primeGemini marks all existing Gemini and Antigravity history as handled.
-func primeGemini(home string, all bool) {
-	src := geminiSource()
+// Prime marks all existing Gemini and Antigravity history as handled.
+func Prime(env watch.Env, home string, all bool) {
+	src := Source(env)
 	for _, f := range geminiSessionFiles(home) {
-		src.primeHistory(f, all)
+		src.PrimeHistory(f, all)
 	}
 }
 
-func watchGemini() {
+// Watch follows gemini session files until the process ends; it returns at
+// once when another watcher holds the lock.
+func Watch(env watch.Env) {
 	lockPath := filepath.Join(paths.AppDir(), "gemini_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
@@ -394,10 +403,10 @@ func watchGemini() {
 		}
 	}
 
-	src := geminiSource()
+	src := Source(env)
 	for {
 		for _, s := range geminiSessionFiles(homeDir) {
-			src.process(s)
+			src.Process(s)
 		}
 		time.Sleep(2 * time.Second)
 	}

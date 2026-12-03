@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +18,13 @@ import (
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/alfaXphoori/AgentTrack/internal/pricing"
 	"github.com/alfaXphoori/AgentTrack/internal/storage"
-	"github.com/pkoukk/tiktoken-go"
+	"github.com/alfaXphoori/AgentTrack/internal/tokens"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/aider"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/claude"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/codex"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/copilot"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/copilotcli"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/gemini"
 )
 
 // Transitional aliases for the types moved to internal/model; they go away
@@ -348,16 +353,9 @@ func syncOpenRouterPricing(args []string) {
 }
 
 func estimateTokens(text string) int {
-	if text == "" || !config.TokenEstimation.Enabled {
-		return 0
-	}
-	tke, err := tiktoken.GetEncoding("cl100k_base")
-	if err != nil {
-		return int(math.Ceil(float64(len(text)) / config.TokenEstimation.CharsPerToken))
-	}
-	token := tke.Encode(text, nil, nil)
-	return len(token)
+	return tokens.Estimate(text, config.TokenEstimation)
 }
+
 func checkBudgetAlerts(currentLogCost float64) {
 	if !config.Budget.Enabled || config.Budget.MaxMonthlyCost <= 0 {
 		return
@@ -1609,25 +1607,25 @@ func Run() {
 		PrimeWatchers(true)
 
 	case "internal-watch-copilot":
-		watchCopilot()
+		copilot.Watch(watchEnv())
 
 	case "internal-watch-copilot-cli":
-		watchCopilotCLI()
+		copilotcli.Watch(watchEnv())
 
 	case "internal-watch-gemini":
-		watchGemini()
+		gemini.Watch(watchEnv())
 
 	case "internal-watch-aider":
-		watchAider()
+		aider.Watch(watchEnv())
 
 	case "internal-watch-claude":
-		watchClaude()
+		claude.Watch(watchEnv())
 
 	case "internal-watch-codex":
-		watchCodex()
+		codex.Watch(watchEnv())
 
 	case "internal-detect-gemini":
-		detectGeminiModel()
+		gemini.DetectModel()
 
 	case "dashboard":
 		runDashboard()

@@ -1,10 +1,15 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/claude"
 )
 
 // Antigravity alone (no ~/.gemini/tmp) still starts the Gemini watcher, which
@@ -29,14 +34,14 @@ func TestShouldStartWatcherForAntigravityOnly(t *testing.T) {
 func claudeOpenTurnAcrossPrime(t *testing.T, all bool) *claudeFixture {
 	fx := newClaudeFixture(t)
 	fx.append(claudeUser("u0", "q0"), claudeAssistant("a0", 1), claudeDone, claudeUser("u1", "q1"), claudeAssistant("a1", 1))
-	fx.src.process(fx.path)
+	fx.src.Process(fx.path)
 	fx.expect("q0")
 	fx.age(10 * time.Minute) // not active: priming does not skip it
 
 	captureOutput(t, func() { PrimeWatchers(all) })
 
 	fx.append(claudeDone)
-	fx.src.process(fx.path)
+	fx.src.Process(fx.path)
 	return fx
 }
 
@@ -60,6 +65,68 @@ func TestPrimeNewPrimesUnseenSessions(t *testing.T) {
 	fx.age(10 * time.Minute)
 	captureOutput(t, func() { PrimeWatchers(false) })
 	fx.append(claudeUser("u1", "new"), claudeAssistant("a1", 1), claudeDone)
-	fx.src.process(fx.path)
+	fx.src.Process(fx.path)
 	fx.expect("new")
 }
+
+// claudeFixture is one Claude session file plus a source that records what
+// it logs (the watcher package has the full fixture; this is the part the
+// lifecycle tests need).
+type claudeFixture struct {
+	t      *testing.T
+	path   string
+	src    watch.Source
+	logged []string
+}
+
+func newClaudeFixture(t *testing.T) *claudeFixture {
+	t.Helper()
+	home := isolateHome(t)
+	loadConfig()
+	prev := watch.StartTime
+	watch.StartTime = time.Now().Add(-time.Hour)
+	t.Cleanup(func() { watch.StartTime = prev })
+
+	dir := filepath.Join(home, ".claude", "projects", "-proj")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	fx := &claudeFixture{t: t, path: filepath.Join(dir, "sess-1.jsonl")}
+	fx.src = claude.Source(watchEnv())
+	fx.src.Log = func(e LogEntry) { fx.logged = append(fx.logged, e.Question) }
+	return fx
+}
+
+func (fx *claudeFixture) append(lines ...string) {
+	fx.t.Helper()
+	f, err := os.OpenFile(fx.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	f.WriteString(strings.Join(lines, "\n") + "\n")
+	f.Close()
+}
+
+func (fx *claudeFixture) age(d time.Duration) {
+	ts := time.Now().Add(-d)
+	if err := os.Chtimes(fx.path, ts, ts); err != nil {
+		fx.t.Fatal(err)
+	}
+}
+
+func (fx *claudeFixture) expect(want string) {
+	fx.t.Helper()
+	if got := strings.Join(fx.logged, ","); got != want {
+		fx.t.Fatalf("logged %q, want %q", got, want)
+	}
+}
+
+func claudeUser(uuid, q string) string {
+	return fmt.Sprintf(`{"type":"user","uuid":%q,"message":{"role":"user","content":%q}}`, uuid, q)
+}
+
+func claudeAssistant(a string, out int) string {
+	return fmt.Sprintf(`{"type":"assistant","message":{"model":"claude-test","content":[{"type":"text","text":%q}],"usage":{"output_tokens":%d}}}`, a, out)
+}
+
+const claudeDone = `{"type":"system","subtype":"turn_duration"}`
