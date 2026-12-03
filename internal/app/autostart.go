@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/rules"
 	"github.com/gofrs/flock"
 )
 
@@ -146,7 +147,7 @@ func runAutoStartService() {
 	defer fileLock.Unlock()
 
 	fmt.Println("🔍 AgentTrack auto-run service started")
-	refreshHooks()
+	rules.RefreshHooks(atrackExecutable())
 	manager := newAutoStartManager()
 
 	for {
@@ -205,7 +206,7 @@ func startAutoStartService() error {
 	}
 
 	// Install shell hooks (Auto-Init)
-	installHooks()
+	rules.InstallHooks(atrackExecutable())
 
 	// launchd and systemd have started the service. The Windows Run key only
 	// takes effect at the next sign-in, so start it now.
