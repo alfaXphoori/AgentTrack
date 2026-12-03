@@ -8,10 +8,10 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/rules"
 )
 
 // errPTYUnavailable means the PTY could not be started and the child process
@@ -101,7 +101,7 @@ func (s runSpec) display() string {
 	parts := make([]string, len(s.argv))
 	for i, a := range s.argv {
 		if a == "" || strings.ContainsAny(a, " \t\n'\"\\$`;&|<>()*?![]{}#~") {
-			parts[i] = shellQuote(a)
+			parts[i] = rules.ShellQuote(a)
 		} else {
 			parts[i] = a
 		}
@@ -205,74 +205,4 @@ func runAgentCmd(args []string) int {
 	fmt.Printf("\n✅ AgentTrack Telemetry Captured: %.2f seconds, %d tool calls estimated.\n", duration, toolCount)
 
 	return exitCodeOf(runErr)
-}
-
-// ---------------------------------------------------------------------------
-// Shell hooks
-// ---------------------------------------------------------------------------
-
-var hookBlockRe = regexp.MustCompile("(?s)\n*# >>> AgentTrack Shell Hooks >>>.*?# <<< AgentTrack Shell Hooks <<<(\n|$)")
-
-// hookBlock returns the rc-file block that routes Copilot CLI through
-// `atrack run`. Arguments are forwarded as "$@" after "--", so the prompt text
-// is never re-parsed by a shell.
-func hookBlock(executable string) string {
-	exe := shellQuote(executable)
-	return fmt.Sprintf(`
-# >>> AgentTrack Shell Hooks >>>
-# AgentTrack: Intercept Copilot CLI
-gh() {
-  if [ "$1" = "copilot" ]; then
-    %s run --model gh-copilot -- gh "$@"
-  else
-    command gh "$@"
-  fi
-}
-copilot() {
-  %s run --model copilot-cli -- copilot "$@"
-}
-# <<< AgentTrack Shell Hooks <<<`, exe, exe)
-}
-
-func shellProfiles(home string) []string {
-	return []string{
-		filepath.Join(home, ".zshrc"),
-		filepath.Join(home, ".bashrc"),
-		filepath.Join(home, ".bash_profile"),
-		filepath.Join(home, ".profile"),
-	}
-}
-
-// refreshHooks rewrites AgentTrack hook blocks that already exist in the
-// user's shell profiles, without adding the block anywhere new. It runs when
-// the background service starts so that an update replaces hooks written by
-// an older (unsafe) version, even though `atrack update` itself runs the old
-// binary.
-func refreshHooks() {
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		return
-	}
-	executable, _ := serviceExecutablePath()
-	if executable == "" {
-		executable = "atrack"
-	}
-	block := hookBlock(executable)
-
-	for _, profile := range shellProfiles(home) {
-		data, err := os.ReadFile(profile)
-		if err != nil {
-			continue
-		}
-		content := string(data)
-		if !hookBlockRe.MatchString(content) {
-			continue
-		}
-		updated := hookBlockRe.ReplaceAllLiteralString(content, "\n"+block+"\n")
-		if updated != content {
-			if err := os.WriteFile(profile, []byte(updated), 0644); err == nil {
-				fmt.Printf("✅ Refreshed AgentTrack hooks in %s\n", profile)
-			}
-		}
-	}
 }

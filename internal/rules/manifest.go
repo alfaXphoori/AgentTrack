@@ -1,4 +1,4 @@
-package app
+package rules
 
 import (
 	"crypto/sha256"
@@ -86,9 +86,9 @@ func saveRuleInstall(r ruleInstall) {
 	}
 }
 
-// uninstallRules reverses every recorded injection, leaving the canonical
+// Uninstall reverses every recorded injection, leaving the canonical
 // ~/.atrack/rules.md in place.
-func uninstallRules() {
+func Uninstall() {
 	m := loadInstalledRules()
 	if len(m) == 0 {
 		fmt.Println("No AgentTrack rule installs are recorded — nothing to remove.")

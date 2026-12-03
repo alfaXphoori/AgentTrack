@@ -1,4 +1,4 @@
-package app
+package rules
 
 import (
 	"encoding/json"
@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
 // setupInitHome prepares an isolated home with Continue and Cline configs and
@@ -14,7 +16,6 @@ func setupInitHome(t *testing.T) (home, claudeMarker string) {
 	t.Helper()
 	requireUnix(t)
 	home = isolateHome(t)
-	loadConfig()
 
 	bin := filepath.Join(home, "bin")
 	claudeMarker = filepath.Join(home, "claude-called")
@@ -60,7 +61,7 @@ func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 func TestInitSkipsWatcherToolsAndRetiredConfigs(t *testing.T) {
 	home, claudeMarker := setupInitHome(t)
 
-	out := captureOutput(t, initRules)
+	out := captureOutput(t, initAtrack)
 
 	for _, p := range []string{
 		filepath.Join(home, ".aider.conf.yml"),
@@ -97,8 +98,8 @@ func TestInitSkipsWatcherToolsAndRetiredConfigs(t *testing.T) {
 
 func TestInitRuleQuotesArguments(t *testing.T) {
 	setupInitHome(t)
-	captureOutput(t, initRules)
-	data, err := os.ReadFile(filepath.Join(appDir, "rules.md"))
+	captureOutput(t, initAtrack)
+	data, err := os.ReadFile(filepath.Join(paths.AppDir(), "rules.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,17 +116,17 @@ func TestInitRuleQuotesArguments(t *testing.T) {
 // can still reverse everything.
 func TestReInitKeepsManifestAndUninstallReverses(t *testing.T) {
 	home, _ := setupInitHome(t)
-	captureOutput(t, initRules)
+	captureOutput(t, initAtrack)
 	first := loadInstalledRules()
 	if len(first) == 0 {
 		t.Fatal("nothing recorded")
 	}
-	captureOutput(t, initRules)
+	captureOutput(t, initAtrack)
 	if second := loadInstalledRules(); len(second) != len(first) {
 		t.Fatalf("manifest after re-init has %d entries, want %d: %+v", len(second), len(first), second)
 	}
 
-	captureOutput(t, uninstallRules)
+	captureOutput(t, Uninstall)
 	if exists(filepath.Join(home, ".windsurfrules")) {
 		t.Error("Windsurf rule not removed")
 	}
@@ -140,7 +141,7 @@ func TestReInitKeepsManifestAndUninstallReverses(t *testing.T) {
 func TestInitWarnsAboutRetiredInstalls(t *testing.T) {
 	setupInitHome(t)
 	recordRule("Claude Code", "claude_config", "", "customInstructions")
-	out := captureOutput(t, initRules)
+	out := captureOutput(t, initAtrack)
 	if !strings.Contains(out, "atrack uninstall-rules && atrack init") || !strings.Contains(out, "Claude Code") {
 		t.Fatalf("no clean-up hint for a legacy Claude Code install:\n%s", out)
 	}
@@ -164,33 +165,6 @@ func TestInjectJSONKeyLeavesNonJSONAlone(t *testing.T) {
 	}
 }
 
-func captureOutput(t *testing.T, fn func()) string {
-	t.Helper()
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	done := make(chan string)
-	go func() {
-		var b strings.Builder
-		buf := make([]byte, 4096)
-		for {
-			n, err := r.Read(buf)
-			b.Write(buf[:n])
-			if err != nil {
-				break
-			}
-		}
-		done <- b.String()
-	}()
-	fn()
-	w.Close()
-	os.Stdout = old
-	return <-done
-}
-
 func permOf(t *testing.T, p string) os.FileMode {
 	t.Helper()
 	info, err := os.Stat(p)
@@ -204,7 +178,7 @@ func permOf(t *testing.T, p string) os.FileMode {
 // entries from older versions (no hash) keep the old behaviour.
 func TestUninstallKeepsUserEditedFiles(t *testing.T) {
 	home, _ := setupInitHome(t)
-	captureOutput(t, initRules)
+	captureOutput(t, initAtrack)
 	windsurf := filepath.Join(home, ".windsurfrules")
 	if err := os.WriteFile(windsurf, []byte("my own rules\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -215,7 +189,7 @@ func TestUninstallKeepsUserEditedFiles(t *testing.T) {
 	}
 	recordRule("Old Tool", "file", legacy, "")
 
-	out := captureOutput(t, uninstallRules)
+	out := captureOutput(t, Uninstall)
 	if data, err := os.ReadFile(windsurf); err != nil || string(data) != "my own rules\n" {
 		t.Fatalf("user-edited .windsurfrules was removed or changed (err=%v)", err)
 	}
@@ -235,7 +209,7 @@ func TestCorruptManifestIsBackedUp(t *testing.T) {
 	if err := os.WriteFile(manifestPath(), []byte("{corrupt"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out := captureOutput(t, initRules)
+	out := captureOutput(t, initAtrack)
 	if !strings.Contains(out, "was unreadable") {
 		t.Fatalf("no warning about the corrupt manifest:\n%s", out)
 	}
@@ -253,8 +227,8 @@ func TestCorruptManifestIsBackedUp(t *testing.T) {
 
 func TestInitWritesPrivateFiles(t *testing.T) {
 	setupInitHome(t)
-	captureOutput(t, initRules)
-	for _, p := range []string{filepath.Join(appDir, "rules.md"), manifestPath()} {
+	captureOutput(t, initAtrack)
+	for _, p := range []string{filepath.Join(paths.AppDir(), "rules.md"), manifestPath()} {
 		if got := permOf(t, p); got != 0600 {
 			t.Errorf("%s mode %o, want 600", filepath.Base(p), got)
 		}
@@ -278,5 +252,21 @@ func TestCorruptManifestBackupsDoNotOverwrite(t *testing.T) {
 	}
 	if len(got) != 2 || !strings.Contains(strings.Join(got, ","), "{AAA") || !strings.Contains(strings.Join(got, ","), "{BBB") {
 		t.Fatalf("backups = %v (%q), want both corrupt manifests kept", backups, got)
+	}
+}
+
+// initAtrack runs Init as `atrack init` does for an atrack on PATH.
+func initAtrack() { Init("atrack") }
+
+// The rule runs the atrack it was given, quoted for the shell.
+func TestInitRuleUsesGivenExecutable(t *testing.T) {
+	setupInitHome(t)
+	captureOutput(t, func() { Init("/opt/my atrack") })
+	data, err := os.ReadFile(filepath.Join(paths.AppDir(), "rules.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "'/opt/my atrack' auto '<user_q>'") {
+		t.Fatalf("rule does not run the given executable:\n%s", data)
 	}
 }

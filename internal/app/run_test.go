@@ -3,11 +3,12 @@ package app
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/alfaXphoori/AgentTrack/internal/rules"
 )
 
 func TestParseRunArgs(t *testing.T) {
@@ -60,7 +61,7 @@ func TestExecuteRunRunsFailingCommandOnce(t *testing.T) {
 
 	specs := map[string]runSpec{
 		"argv":  {argv: []string{"sh", "-c", script, "sh", counter}},
-		"shell": {script: "sh -c " + shellQuote(script) + " sh " + shellQuote(counter)},
+		"shell": {script: "sh -c " + rules.ShellQuote(script) + " sh " + rules.ShellQuote(counter)},
 	}
 	for name, spec := range specs {
 		t.Run(name, func(t *testing.T) {
@@ -127,92 +128,5 @@ func TestRunAgentCmdReturnsChildExitCodeAndLogs(t *testing.T) {
 
 	if code := runAgentCmd([]string{"--bogus", "--", "true"}); code != 2 {
 		t.Fatalf("usage error exit code = %d, want 2", code)
-	}
-}
-
-// The installed hook must forward prompt text as arguments, never re-parse it.
-func TestHookBlockForwardsArgsWithoutShellEvaluation(t *testing.T) {
-	requireUnix(t)
-	dir := t.TempDir()
-	argsFile := filepath.Join(dir, "args")
-	fake := filepath.Join(dir, "fake atrack") // space in path exercises quoting
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \""+argsFile+"\"\n"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(dir, "pwned")
-	payload := "what does `touch " + marker + "` do; $(touch " + marker + ")"
-
-	for _, tc := range []struct {
-		call string
-		want []string
-	}{
-		{`copilot -p "$PAYLOAD"`, []string{"run", "--model", "copilot-cli", "--", "copilot", "-p", payload}},
-		{`gh copilot suggest "$PAYLOAD"`, []string{"run", "--model", "gh-copilot", "--", "gh", "copilot", "suggest", payload}},
-	} {
-		_ = os.Remove(argsFile)
-		script := hookBlock(fake) + "\n" + tc.call + "\n"
-		cmd := exec.Command("sh", "-c", script)
-		cmd.Env = append(os.Environ(), "PAYLOAD="+payload)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%s: %v\n%s", tc.call, err, out)
-		}
-		if _, err := os.Stat(marker); err == nil {
-			t.Fatalf("%s: payload was executed", tc.call)
-		}
-		data, err := os.ReadFile(argsFile)
-		if err != nil {
-			t.Fatalf("%s: fake atrack not called: %v", tc.call, err)
-		}
-		got := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-		if !reflect.DeepEqual(got, tc.want) {
-			t.Fatalf("%s: args = %q, want %q", tc.call, got, tc.want)
-		}
-	}
-}
-
-func TestRefreshHooksReplacesOnlyExistingBlocks(t *testing.T) {
-	requireUnix(t)
-	home := isolateHome(t)
-
-	oldBlock := `# >>> AgentTrack Shell Hooks >>>
-copilot() {
-  "/old/atrack" run "copilot $*" "copilot-cli"
-}
-# <<< AgentTrack Shell Hooks <<<`
-	bashrc := filepath.Join(home, ".bashrc")
-	zshrc := filepath.Join(home, ".zshrc")
-	if err := os.WriteFile(bashrc, []byte("export BEFORE=1\n\n"+oldBlock+"\nexport AFTER=1\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(zshrc, []byte("export ZSH_ONLY=1\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	refreshHooks()
-
-	data, _ := os.ReadFile(bashrc)
-	got := string(data)
-	if strings.Contains(got, `$*`) || !strings.Contains(got, `-- copilot "$@"`) {
-		t.Fatalf("hook block not refreshed:\n%s", got)
-	}
-	if !strings.Contains(got, "export BEFORE=1\n") || !strings.Contains(got, "\nexport AFTER=1\n") {
-		t.Fatalf("surrounding lines damaged:\n%s", got)
-	}
-	if strings.Count(got, "# >>> AgentTrack Shell Hooks >>>") != 1 {
-		t.Fatalf("expected exactly one hook block:\n%s", got)
-	}
-
-	refreshHooks()
-	again, _ := os.ReadFile(bashrc)
-	if string(again) != got {
-		t.Fatalf("refreshHooks is not idempotent:\n--- first\n%s\n--- second\n%s", got, again)
-	}
-
-	z, _ := os.ReadFile(zshrc)
-	if string(z) != "export ZSH_ONLY=1\n" {
-		t.Fatalf("profile without a hook block was modified:\n%s", z)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".profile")); err == nil {
-		t.Fatal("refreshHooks created a profile that did not exist")
 	}
 }
