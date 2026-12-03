@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"fmt"
@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/watch"
 	"github.com/alfaXphoori/AgentTrack/internal/watch/claude"
 )
@@ -93,7 +94,7 @@ func newClaudeFixture(t *testing.T) *claudeFixture {
 	}
 	fx := &claudeFixture{t: t, path: filepath.Join(dir, "sess-1.jsonl")}
 	fx.src = claude.Source(watchEnv())
-	fx.src.Log = func(e LogEntry) { fx.logged = append(fx.logged, e.Question) }
+	fx.src.Log = func(e model.LogEntry) { fx.logged = append(fx.logged, e.Question) }
 	return fx
 }
 

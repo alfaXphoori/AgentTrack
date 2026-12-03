@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"io/fs"
@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
 )
 
@@ -27,7 +28,7 @@ func TestNewDataFilesArePrivate(t *testing.T) {
 	}
 
 	path := filepath.Join(appDir, "atrack_logs_test.jsonl")
-	if err := appendLogToFile(path, LogEntry{Message: "secret prompt"}); err != nil {
+	if err := appendLogToFile(path, model.LogEntry{Message: "secret prompt"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := mode(t, path); got != 0600 {
@@ -49,7 +50,7 @@ func TestAtrackHomeIsCreated(t *testing.T) {
 	if got := paths.AppDir(); got != dir {
 		t.Fatalf("AppDir = %q", got)
 	}
-	if err := appendLogToFile(filepath.Join(dir, "atrack_logs.jsonl"), LogEntry{Message: "hi"}); err != nil {
+	if err := appendLogToFile(filepath.Join(dir, "atrack_logs.jsonl"), model.LogEntry{Message: "hi"}); err != nil {
 		t.Fatalf("log write into new ATRACK_HOME failed: %v", err)
 	}
 }

@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"bytes"
@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 )
 
 // seedLogs writes entries into this month's log file under an isolated home.
@@ -18,9 +20,9 @@ func seedLogs(t *testing.T, msgs ...string) string {
 		t.Fatal(err)
 	}
 	path := getLogPath(ts)
-	var logs []LogEntry
+	var logs []model.LogEntry
 	for i, m := range msgs {
-		logs = append(logs, LogEntry{
+		logs = append(logs, model.LogEntry{
 			Timestamp: fmt.Sprintf("2026-05-01 10:00:%02d", i),
 			Category:  "QA",
 			Message:   m,
@@ -31,7 +33,7 @@ func seedLogs(t *testing.T, msgs ...string) string {
 	return path
 }
 
-func messages(logs []LogEntry) []string {
+func messages(logs []model.LogEntry) []string {
 	var out []string
 	for _, l := range logs {
 		out = append(out, l.Message)
@@ -58,7 +60,7 @@ func captureStdout(t *testing.T, fn func()) string {
 // IDs shown for a filtered or partial list must be the IDs delete/edit use.
 func TestFilteredListShowsGlobalIDs(t *testing.T) {
 	seedLogs(t, "m0", "m1", "m2", "m3", "m4")
-	beta := filterLogs(getLogsFromAllFiles(), FilterOptions{Model: "beta"})
+	beta := filterLogs(getLogsFromAllFiles(), model.FilterOptions{Model: "beta"})
 	if got := messages(beta); strings.Join(got, ",") != "m1,m3" {
 		t.Fatalf("filter = %v", got)
 	}

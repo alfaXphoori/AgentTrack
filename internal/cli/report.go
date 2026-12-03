@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"fmt"
@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 )
 
 func runReportCmd(args []string) {
@@ -41,7 +43,7 @@ func runReportCmd(args []string) {
 
 	loadConfig()
 	allLogs := getLogsFromAllFiles()
-	filteredLogs := filterLogs(allLogs, FilterOptions{DateFilter: dateFilter})
+	filteredLogs := filterLogs(allLogs, model.FilterOptions{DateFilter: dateFilter})
 
 	if len(filteredLogs) == 0 {
 		fmt.Println("No logs found for the specified timeframe.")
@@ -192,12 +194,12 @@ func generateSneakyAISummary(content string) string {
 // reportPeriodFilter turns a report timeframe into a date filter. The
 // periods match `atrack summary`: today, this week (from Monday) and this
 // calendar month. A YYYY-MM-DD date selects that day; "all" selects everything.
-func reportPeriodFilter(period string, now time.Time) (DateFilter, error) {
+func reportPeriodFilter(period string, now time.Time) (model.DateFilter, error) {
 	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	var from time.Time
 	switch strings.ToLower(period) {
 	case "all":
-		return DateFilter{}, nil
+		return model.DateFilter{}, nil
 	case "today":
 		from = day
 	case "week":
@@ -210,9 +212,9 @@ func reportPeriodFilter(period string, now time.Time) (DateFilter, error) {
 		from = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	default:
 		if _, err := parseDateOnly(period); err != nil {
-			return DateFilter{}, fmt.Errorf("unknown report timeframe %q (use today, week, month, all, YYYY-MM-DD or --from/--to)", period)
+			return model.DateFilter{}, fmt.Errorf("unknown report timeframe %q (use today, week, month, all, YYYY-MM-DD or --from/--to)", period)
 		}
-		return DateFilter{Exact: period}, nil
+		return model.DateFilter{Exact: period}, nil
 	}
-	return DateFilter{From: &from, To: &day}, nil
+	return model.DateFilter{From: &from, To: &day}, nil
 }

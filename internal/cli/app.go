@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"encoding/csv"
@@ -29,21 +29,6 @@ import (
 	"github.com/alfaXphoori/AgentTrack/internal/watch/gemini"
 )
 
-// Transitional aliases for the types moved to internal/model; they go away
-// as the rest of this package is split up.
-type (
-	TokenEstimationConfig = model.TokenEstimationConfig
-	DisplayConfig         = model.DisplayConfig
-	StorageConfig         = model.StorageConfig
-	ModelPrice            = model.ModelPrice
-	PricingConfig         = model.PricingConfig
-	BudgetConfig          = model.BudgetConfig
-	Config                = model.Config
-	LogEntry              = model.LogEntry
-	DateFilter            = model.DateFilter
-	FilterOptions         = model.FilterOptions
-)
-
 const (
 	Version     = "0.17.1"
 	ColorReset  = "\033[0m"
@@ -57,7 +42,7 @@ const (
 	ColorBold   = "\033[1m"
 )
 
-var config Config
+var config model.Config
 var appDir string
 
 const splashBanner = `
@@ -78,7 +63,7 @@ func loadConfig() {
 
 // readConfig returns the config from <data dir>/config.json, with defaults
 // for missing settings; it writes the default config when there is none.
-func readConfig() Config {
+func readConfig() model.Config {
 	cfg := model.DefaultConfig()
 
 	configPath := filepath.Join(paths.AppDir(), "config.json")
@@ -159,8 +144,8 @@ func parseTimestamp(value string) (time.Time, error) {
 	return time.ParseInLocation("2006-01-02 15:04:05", value, getConfigLocation())
 }
 
-func parseDateFilters(args []string) (DateFilter, []string, error) {
-	var filter DateFilter
+func parseDateFilters(args []string) (model.DateFilter, []string, error) {
+	var filter model.DateFilter
 	var remaining []string
 
 	for i := 0; i < len(args); i++ {
@@ -218,7 +203,7 @@ func renderUsageSummary(itemLabel string, counts map[string]int) {
 	}
 }
 
-func sameModelPrice(a, b ModelPrice) bool {
+func sameModelPrice(a, b model.ModelPrice) bool {
 	return a == b
 }
 
@@ -258,7 +243,7 @@ func syncOpenRouterPricing(args []string) {
 		return
 	}
 	if config.Pricing.Models == nil {
-		config.Pricing.Models = make(map[string]ModelPrice)
+		config.Pricing.Models = make(map[string]model.ModelPrice)
 	}
 
 	var targets []string
@@ -459,7 +444,7 @@ func entryTime(ts string) time.Time {
 	return time.Now().In(loc)
 }
 
-func addLog(entry LogEntry) {
+func addLog(entry model.LogEntry) {
 	entry.Question = stripANSI(entry.Question)
 	entry.Answer = stripANSI(entry.Answer)
 
@@ -516,9 +501,9 @@ func addLog(entry LogEntry) {
 	checkTokenWasteAlert(entry.TokensIn)
 }
 
-func searchLogs(keyword string, dateFilter DateFilter) {
+func searchLogs(keyword string, dateFilter model.DateFilter) {
 	loadConfig()
-	logs := filterLogs(getLogsFromAllFiles(), FilterOptions{
+	logs := filterLogs(getLogsFromAllFiles(), model.FilterOptions{
 		DateFilter: dateFilter,
 		Keyword:    keyword,
 	})
@@ -529,22 +514,22 @@ func searchLogs(keyword string, dateFilter DateFilter) {
 	renderLogs(logs)
 }
 
-func searchLogsByModel(model string, dateFilter DateFilter) {
+func searchLogsByModel(modelName string, dateFilter model.DateFilter) {
 	loadConfig()
-	logs := filterLogs(getLogsFromAllFiles(), FilterOptions{
+	logs := filterLogs(getLogsFromAllFiles(), model.FilterOptions{
 		DateFilter: dateFilter,
-		Model:      model,
+		Model:      modelName,
 	})
 	if len(logs) == 0 {
-		fmt.Printf("No logs found for model: %s\n", model)
+		fmt.Printf("No logs found for model: %s\n", modelName)
 		return
 	}
 	renderLogs(logs)
 }
 
-func searchLogsByTag(tag string, dateFilter DateFilter) {
+func searchLogsByTag(tag string, dateFilter model.DateFilter) {
 	loadConfig()
-	logs := filterLogs(getLogsFromAllFiles(), FilterOptions{
+	logs := filterLogs(getLogsFromAllFiles(), model.FilterOptions{
 		DateFilter: dateFilter,
 		Tag:        tag,
 	})
@@ -555,10 +540,10 @@ func searchLogsByTag(tag string, dateFilter DateFilter) {
 	renderLogs(logs)
 }
 
-func listLogsByModel(model string, dateFilter DateFilter) {
+func listLogsByModel(modelName string, dateFilter model.DateFilter) {
 	loadConfig()
-	logs := filterLogs(getLogsFromAllFiles(), FilterOptions{DateFilter: dateFilter})
-	if model == "all" {
+	logs := filterLogs(getLogsFromAllFiles(), model.FilterOptions{DateFilter: dateFilter})
+	if modelName == "all" {
 		if len(logs) == 0 {
 			fmt.Println("No logs found.")
 			return
@@ -567,17 +552,17 @@ func listLogsByModel(model string, dateFilter DateFilter) {
 		return
 	}
 
-	filtered := filterLogs(logs, FilterOptions{Model: model})
+	filtered := filterLogs(logs, model.FilterOptions{Model: modelName})
 	if len(filtered) == 0 {
-		fmt.Printf("No logs found for model: %s\n", model)
+		fmt.Printf("No logs found for model: %s\n", modelName)
 		return
 	}
 	renderLogs(filtered)
 }
 
-func listLogsByCategory(category string, dateFilter DateFilter) {
+func listLogsByCategory(category string, dateFilter model.DateFilter) {
 	loadConfig()
-	logs := filterLogs(getLogsFromAllFiles(), FilterOptions{DateFilter: dateFilter})
+	logs := filterLogs(getLogsFromAllFiles(), model.FilterOptions{DateFilter: dateFilter})
 	if strings.EqualFold(category, "all") {
 		if len(logs) == 0 {
 			fmt.Println("No logs found.")
@@ -587,7 +572,7 @@ func listLogsByCategory(category string, dateFilter DateFilter) {
 		return
 	}
 
-	filtered := filterLogs(logs, FilterOptions{Category: category})
+	filtered := filterLogs(logs, model.FilterOptions{Category: category})
 	if len(filtered) == 0 {
 		fmt.Printf("No logs found for category: %s\n", category)
 		return
@@ -595,7 +580,7 @@ func listLogsByCategory(category string, dateFilter DateFilter) {
 	renderLogs(filtered)
 }
 
-func renderModelUsage(logs []LogEntry) {
+func renderModelUsage(logs []model.LogEntry) {
 	rows := collectModelStats(logs)
 	fmt.Printf("%s%-4s | %-30s | %-5s | %-8s | %-12s%s\n", ColorBold, "ID", "Model", "Count", "Tokens", "Cost", ColorReset)
 	fmt.Println(ColorGray + strings.Repeat("=", 74) + ColorReset)
@@ -608,7 +593,7 @@ func renderModelUsage(logs []LogEntry) {
 	}
 }
 
-func renderCategoryUsage(logs []LogEntry) {
+func renderCategoryUsage(logs []model.LogEntry) {
 	counts := make(map[string]int)
 	for _, log := range logs {
 		counts[logCategory(log)]++
@@ -616,7 +601,7 @@ func renderCategoryUsage(logs []LogEntry) {
 	renderUsageSummary("Category", counts)
 }
 
-func renderLogs(logs []LogEntry) {
+func renderLogs(logs []model.LogEntry) {
 	if config.Display.ReverseOrder {
 		for i, j := 0, len(logs)-1; i < j; i, j = i+1, j-1 {
 			logs[i], logs[j] = logs[j], logs[i]
@@ -713,9 +698,9 @@ func showLastLogs(count int) {
 	renderLogs(lastLogs)
 }
 
-func listLogs(dateFilter DateFilter) {
+func listLogs(dateFilter model.DateFilter) {
 	loadConfig()
-	logs := filterLogs(getLogsFromAllFiles(), FilterOptions{DateFilter: dateFilter})
+	logs := filterLogs(getLogsFromAllFiles(), model.FilterOptions{DateFilter: dateFilter})
 	if len(logs) == 0 {
 		if dateFilter.Exact != "" {
 			fmt.Printf("No logs found for date: %s\n", dateFilter.Exact)
@@ -733,14 +718,14 @@ func listLogs(dateFilter DateFilter) {
 
 // resolveLogIndex maps an ID shown by `atrack list`/`search` to the file that
 // holds the entry and the entry itself.
-func resolveLogIndex(index int) (string, LogEntry, error) {
+func resolveLogIndex(index int) (string, model.LogEntry, error) {
 	loadConfig()
 	logs := getLogsFromAllFiles()
 	if len(logs) == 0 {
-		return "", LogEntry{}, fmt.Errorf("there are no log entries")
+		return "", model.LogEntry{}, fmt.Errorf("there are no log entries")
 	}
 	if index < 0 || index >= len(logs) {
-		return "", LogEntry{}, fmt.Errorf("index %d out of range (0-%d)", index, len(logs)-1)
+		return "", model.LogEntry{}, fmt.Errorf("index %d out of range (0-%d)", index, len(logs)-1)
 	}
 
 	target := logs[index]
@@ -749,7 +734,7 @@ func resolveLogIndex(index int) (string, LogEntry, error) {
 	}
 	t, err := parseTimestamp(target.Timestamp)
 	if err != nil {
-		return "", LogEntry{}, fmt.Errorf("error parsing timestamp: %v", err)
+		return "", model.LogEntry{}, fmt.Errorf("error parsing timestamp: %v", err)
 	}
 	return getLogPath(t), target, nil
 }
@@ -1117,7 +1102,7 @@ func Run() {
 				tags = normalizeTags(os.Args[i+1])
 			}
 		}
-		addLog(LogEntry{Message: message, Category: category, Tags: tags})
+		addLog(model.LogEntry{Message: message, Category: category, Tags: tags})
 
 	case "run":
 		if code := runAgentCmd(os.Args[2:]); code != 0 {
@@ -1125,7 +1110,7 @@ func Run() {
 		}
 
 	case "auto":
-		question, answer, model := "", "", config.DefaultModel
+		question, answer, modelName := "", "", config.DefaultModel
 		if len(os.Args) > 2 {
 			question = os.Args[2]
 		}
@@ -1133,7 +1118,7 @@ func Run() {
 			answer = os.Args[3]
 		}
 		if len(os.Args) > 4 && os.Args[4] != "" {
-			model = os.Args[4]
+			modelName = os.Args[4]
 		}
 
 		tIn, tOut := 0, 0
@@ -1172,11 +1157,11 @@ func Run() {
 			isEst = true
 		}
 
-		entry := LogEntry{
+		entry := model.LogEntry{
 			Category:    "AutoLog",
 			Question:    question,
 			Answer:      answer,
-			Model:       model,
+			Model:       modelName,
 			TokensIn:    tIn,
 			TokensOut:   tOut,
 			IsEstimated: isEst,
@@ -1540,7 +1525,7 @@ func parsePricingKey(key string) (string, string, bool) {
 }
 
 // priceField returns a pointer to the named rate of p.
-func priceField(p *ModelPrice, field string) *float64 {
+func priceField(p *model.ModelPrice, field string) *float64 {
 	switch field {
 	case "input_per_1k":
 		return &p.InputPer1K
@@ -1618,18 +1603,18 @@ func updateConfig(key string, values []string) {
 	}
 	val := values[0]
 
-	if model, field, ok := parsePricingKey(key); ok {
+	if modelName, field, ok := parsePricingKey(key); ok {
 		priceValue, err := strconv.ParseFloat(val, 64)
 		if err != nil {
 			fmt.Printf("Error: Invalid number for %s: %v\n", field, err)
 			return
 		}
 		if config.Pricing.Models == nil {
-			config.Pricing.Models = make(map[string]ModelPrice)
+			config.Pricing.Models = make(map[string]model.ModelPrice)
 		}
-		price := config.Pricing.Models[model]
+		price := config.Pricing.Models[modelName]
 		*priceField(&price, field) = priceValue
-		config.Pricing.Models[model] = price
+		config.Pricing.Models[modelName] = price
 		err = saveConfig()
 		if err == nil {
 			fmt.Printf("Config updated: %s = %s\n", key, val)
@@ -1749,7 +1734,7 @@ func updateConfig(key string, values []string) {
 	}
 }
 
-func collectModelStats(logs []LogEntry) []stats.ModelRow { return stats.ByModel(config, logs) }
+func collectModelStats(logs []model.LogEntry) []stats.ModelRow { return stats.ByModel(config, logs) }
 
 func showStats() {
 	loadConfig()
@@ -1854,7 +1839,7 @@ func showSummary(period string) {
 		label = "Today (" + now.Format("Mon, Jan 2, 2006") + ")"
 	}
 
-	var filtered []LogEntry
+	var filtered []model.LogEntry
 	for _, l := range logs {
 		t, err := time.ParseInLocation("2006-01-02 15:04:05", l.Timestamp, now.Location())
 		if err != nil {
@@ -1996,7 +1981,7 @@ func showStatsToday() {
 	loadConfig()
 	logs := getLogsFromAllFiles()
 	today := time.Now().Format("2006-01-02")
-	var todayLogs []LogEntry
+	var todayLogs []model.LogEntry
 	for _, l := range logs {
 		if strings.HasPrefix(l.Timestamp, today) {
 			todayLogs = append(todayLogs, l)

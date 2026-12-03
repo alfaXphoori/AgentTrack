@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"strings"
@@ -11,7 +11,7 @@ import (
 func TestReportPeriodFilter(t *testing.T) {
 	loc := time.UTC
 	now := time.Date(2026, 12, 3, 15, 4, 5, 0, loc) // a Thursday
-	logs := []LogEntry{
+	logs := []model.LogEntry{
 		{Timestamp: "2026-11-30 09:00:00", Message: "mon"},      // this week (Monday)
 		{Timestamp: "2026-11-29 23:59:59", Message: "prev-sun"}, // last week, last month
 		{Timestamp: "2026-12-01 08:00:00", Message: "dec1"},     // this month
@@ -36,7 +36,7 @@ func TestReportPeriodFilter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", period, err)
 		}
-		if got := strings.Join(messages(filterLogs(logs, FilterOptions{DateFilter: f})), ","); got != want {
+		if got := strings.Join(messages(filterLogs(logs, model.FilterOptions{DateFilter: f})), ","); got != want {
 			t.Errorf("%s: got %q, want %q", period, got, want)
 		}
 	}
@@ -68,11 +68,11 @@ func TestConfigGetBudgetKeys(t *testing.T) {
 func TestConfigSetCacheRate(t *testing.T) {
 	isolateHome(t)
 	loadConfig()
-	model, field, ok := parsePricingKey("pricing.My Model.cache_write_per_1k")
-	if !ok || model != "My Model" || field != "cache_write_per_1k" {
-		t.Fatalf("parsePricingKey = %q %q %v", model, field, ok)
+	modelName, field, ok := parsePricingKey("pricing.My Model.cache_write_per_1k")
+	if !ok || modelName != "My Model" || field != "cache_write_per_1k" {
+		t.Fatalf("parsePricingKey = %q %q %v", modelName, field, ok)
 	}
-	var p ModelPrice
+	var p model.ModelPrice
 	*priceField(&p, "cache_read_per_1k") = 0.5
 	if p.CacheReadPer1K != 0.5 || p.InputPer1K != 0 {
 		t.Fatalf("priceField set the wrong rate: %+v", p)

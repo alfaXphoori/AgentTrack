@@ -1,9 +1,10 @@
-package app
+package cli
 
 import (
 	"fmt"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/storage"
 )
 
@@ -30,9 +31,9 @@ func getLogPath(t time.Time) string { return logStore().PathFor(t) }
 
 func getAllLogFiles() []string { return logStore().Files() }
 
-func getLogsFromAllFiles() []LogEntry { return logStore().ReadAll() }
+func getLogsFromAllFiles() []model.LogEntry { return logStore().ReadAll() }
 
-func readLogsFromFile(path string) []LogEntry {
+func readLogsFromFile(path string) []model.LogEntry {
 	logs, err := storage.ReadFile(path)
 	if err != nil {
 		warnUnreadable(path, err)
@@ -40,18 +41,18 @@ func readLogsFromFile(path string) []LogEntry {
 	return logs
 }
 
-func appendLogToFile(path string, entry LogEntry) error { return storage.Append(path, entry) }
+func appendLogToFile(path string, entry model.LogEntry) error { return storage.Append(path, entry) }
 
-func saveLogsToFile(path string, logs []LogEntry) {
+func saveLogsToFile(path string, logs []model.LogEntry) {
 	if err := storage.Save(path, logs); err != nil {
 		fmt.Printf("Warning: could not write %s: %v\n", path, err)
 	}
 }
 
-func logModel(log LogEntry) string { return storage.EntryModel(log, config.DefaultModel) }
+func logModel(log model.LogEntry) string { return storage.EntryModel(log, config.DefaultModel) }
 
-func logCategory(log LogEntry) string { return storage.EntryCategory(log) }
+func logCategory(log model.LogEntry) string { return storage.EntryCategory(log) }
 
-func filterLogs(logs []LogEntry, filter FilterOptions) []LogEntry {
+func filterLogs(logs []model.LogEntry, filter model.FilterOptions) []model.LogEntry {
 	return logFilter().Apply(logs, filter)
 }
