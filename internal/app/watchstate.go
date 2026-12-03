@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/pricing"
 )
 
 // ---------------------------------------------------------------------------
@@ -393,9 +394,9 @@ func clipUTF8(s string, n int) string {
 
 // addWatcherLog prices and writes one entry a watcher read from a transcript.
 func addWatcherLog(entry LogEntry) {
-	loadConfig()
 	entry.FromWatcher = true
-	if cost, ok := calculateLogCost(entry); ok {
+	// A long-running watcher prices each entry with the prices saved now.
+	if cost, ok := pricing.LogCost(readConfig(), entry); ok {
 		entry.Cost = cost
 	}
 	addLog(entry)

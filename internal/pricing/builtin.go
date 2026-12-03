@@ -1,4 +1,6 @@
-package app
+package pricing
+
+import "github.com/alfaXphoori/AgentTrack/internal/model"
 
 // builtinPrices is the last fallback for pricing, used when the config and
 // every remote price list (OpenRouter, LiteLLM, models.dev) lack a model, for
@@ -7,7 +9,7 @@ package app
 // Generated on 2026-12-02 from LiteLLM's model_prices_and_context_window.json
 // (Anthropic, OpenAI, Google) and models.dev (xAI, DeepSeek, Mistral). Prices
 // change; the remote lists take precedence and are refreshed daily.
-var builtinPrices = map[string]ModelPrice{
+var builtinPrices = map[string]model.ModelPrice{
 	"claude-haiku-4-5":       {InputPer1K: 0.001, OutputPer1K: 0.005, CacheReadPer1K: 0.0001, CacheWritePer1K: 0.00125},
 	"claude-haiku-5-5":       {InputPer1K: 0.0001, OutputPer1K: 0.0005, CacheReadPer1K: 0.00001, CacheWritePer1K: 0.000125},
 	"claude-opus-4-5":        {InputPer1K: 0.005, OutputPer1K: 0.025, CacheReadPer1K: 0.0005, CacheWritePer1K: 0.00625},

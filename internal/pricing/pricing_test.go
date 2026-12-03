@@ -1,4 +1,4 @@
-package app
+package pricing
 
 import (
 	"math"
@@ -10,7 +10,32 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 )
+
+// TestMain keeps the package off the network and out of the real data dir:
+// every remote price list is off unless a test serves one locally.
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "atrack-pricing-test-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("ATRACK_HOME", home)
+	os.Setenv("ATRACK_OPENROUTER_MODELS_URL", "off")
+	os.Setenv("ATRACK_LITELLM_PRICES_URL", "off")
+	os.Setenv("ATRACK_MODELSDEV_URL", "off")
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
+// isolateHome gives the test its own data dir, so price caches do not leak
+// between tests.
+func isolateHome(t *testing.T) {
+	t.Helper()
+	t.Setenv("ATRACK_HOME", t.TempDir())
+}
 
 // pricingServer serves an OpenRouter-style model list and counts requests;
 // failing makes it answer 500.
@@ -23,9 +48,8 @@ type pricingServer struct {
 func newPricingServer(t *testing.T) *pricingServer {
 	t.Helper()
 	isolateHome(t)
-	loadConfig()
-	resetRemotePrices()
-	t.Cleanup(resetRemotePrices)
+	Reset()
+	t.Cleanup(Reset)
 
 	ps := &pricingServer{}
 	ps.price.Store("0.000003")
@@ -131,35 +155,35 @@ func TestOpenRouterOffNeverFetches(t *testing.T) {
 
 // Cache reads and writes are priced (N1): at the model's own rates when
 // known, else at 0.1x / 1.25x the input rate.
-func TestCalculateLogCostPricesCacheTokens(t *testing.T) {
-	isolateHome(t)
-	loadConfig()
-	config.Pricing.Models = map[string]ModelPrice{
+func TestLogCostPricesCacheTokens(t *testing.T) {
+	cfg := model.Config{Pricing: model.PricingConfig{Models: map[string]model.ModelPrice{
 		"known":   {InputPer1K: 3, OutputPer1K: 15, CacheReadPer1K: 0.3, CacheWritePer1K: 3.75},
 		"unknown": {InputPer1K: 2, OutputPer1K: 8},
-	}
-	e := LogEntry{TokensIn: 1000, TokensOut: 1000, CacheTokens: 10000, CacheWriteTokens: 2000}
+	}}}
+	e := model.LogEntry{TokensIn: 1000, TokensOut: 1000, CacheTokens: 10000, CacheWriteTokens: 2000}
 	e.Model = "known"
-	if c, _ := calculateLogCost(e); !near(c, 3+15+3+7.5) {
+	if c, _ := LogCost(cfg, e); !near(c, 3+15+3+7.5) {
 		t.Fatalf("known cost = %v", c)
 	}
 	e.Model = "unknown"
-	if c, _ := calculateLogCost(e); !near(c, 2+8+2+5) {
+	if c, _ := LogCost(cfg, e); !near(c, 2+8+2+5) {
 		t.Fatalf("fallback cost = %v", c)
 	}
 }
 
-func TestConfigSetCacheRate(t *testing.T) {
-	isolateHome(t)
-	loadConfig()
-	model, field, ok := parsePricingKey("pricing.My Model.cache_write_per_1k")
-	if !ok || model != "My Model" || field != "cache_write_per_1k" {
-		t.Fatalf("parsePricingKey = %q %q %v", model, field, ok)
+// LogCost uses only the config it is given: an entry without a model is
+// priced as that config's default model, matched case-insensitively.
+func TestLogCostUsesGivenConfig(t *testing.T) {
+	e := model.LogEntry{TokensIn: 1000}
+	cfg := model.Config{DefaultModel: "Mine", Pricing: model.PricingConfig{Models: map[string]model.ModelPrice{
+		"mine": {InputPer1K: 7},
+	}}}
+	if c, ok := LogCost(cfg, e); !ok || !near(c, 7) {
+		t.Fatalf("cost = %v (ok=%v), want 7 at the default model's price", c, ok)
 	}
-	var p ModelPrice
-	*priceField(&p, "cache_read_per_1k") = 0.5
-	if p.CacheReadPer1K != 0.5 || p.InputPer1K != 0 {
-		t.Fatalf("priceField set the wrong rate: %+v", p)
+	cfg.DefaultModel = "no-such-model"
+	if c, ok := LogCost(cfg, e); ok || c != 0 {
+		t.Fatalf("unknown model priced: %v", c)
 	}
 }
 
@@ -185,11 +209,10 @@ func TestOpenRouterNameCandidates(t *testing.T) {
 
 func TestFindModelPriceMatchesClaudeCodeIDs(t *testing.T) {
 	newPricingServer(t)
-	if _, ok := findModelPrice("claude-x"); !ok {
+	if _, ok := Find(nil, "claude-x"); !ok {
 		t.Fatal("exact id not found")
 	}
-	config.Pricing.Models = nil
-	if _, ok := findModelPrice("claude-x-20990101"); !ok {
+	if _, ok := Find(nil, "claude-x-20990101"); !ok {
 		t.Fatal("dated id not found")
 	}
 }
@@ -268,7 +291,6 @@ func TestFindModelPriceFallsThroughSources(t *testing.T) {
 	dev, devHits := jsonServer(t, modelsDevFixture)
 	t.Setenv("ATRACK_LITELLM_PRICES_URL", lite.URL)
 	t.Setenv("ATRACK_MODELSDEV_URL", dev.URL)
-	config.Pricing.Models = nil
 
 	if _, src, ok := remotePrice("claude-x"); !ok || src != "OpenRouter" || liteHits.Load() != 0 {
 		t.Fatalf("claude-x from %q (ok=%v), LiteLLM fetched %d times", src, ok, liteHits.Load())
@@ -284,11 +306,11 @@ func TestFindModelPriceFallsThroughSources(t *testing.T) {
 	t.Setenv("ATRACK_OPENROUTER_MODELS_URL", "off")
 	t.Setenv("ATRACK_LITELLM_PRICES_URL", "off")
 	t.Setenv("ATRACK_MODELSDEV_URL", "off")
-	p, ok := findModelPrice("claude-opus-5-5")
+	p, ok := Find(nil, "claude-opus-5-5")
 	if !ok || p != builtinPrices["claude-opus-5-5"] {
 		t.Fatalf("built-in fallback = %+v (ok=%v)", p, ok)
 	}
-	if _, ok := findModelPrice("no-such-model"); ok {
+	if _, ok := Find(nil, "no-such-model"); ok {
 		t.Fatal("unknown model priced")
 	}
 }

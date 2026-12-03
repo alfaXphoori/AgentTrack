@@ -1,4 +1,6 @@
-package app
+// Package pricing prices log entries: it finds a model's rates in the config,
+// in remote price lists cached on disk, or in a built-in table.
+package pricing
 
 import (
 	"encoding/json"
@@ -9,20 +11,23 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/storage"
 )
 
 // ---------------------------------------------------------------------------
 // Model prices
 //
-// findModelPrice looks a model up in order:
+// Find looks a model up in order:
 //  1. the config (pricing.<model>.*);
 //  2. remote price lists, each fetched only when the ones before it lack the
-//     model: OpenRouter, LiteLLM's model_prices_and_context_window.json, and
+//     model: OpenRouter, LiteLLM's modelNameprices_and_context_window.json, and
 //     models.dev;
 //  3. builtinPrices, a snapshot for when nothing could be fetched.
 //
@@ -59,7 +64,7 @@ type priceSource struct {
 	CacheFile  string
 	// Parse turns the downloaded document into prices keyed by lower-case
 	// model name (and aliases).
-	Parse func(r io.Reader) (map[string]ModelPrice, error)
+	Parse func(r io.Reader) (map[string]model.ModelPrice, error)
 }
 
 var priceSources = []priceSource{
@@ -73,7 +78,7 @@ var priceSources = []priceSource{
 	{
 		Name:       "LiteLLM",
 		EnvVar:     "ATRACK_LITELLM_PRICES_URL",
-		DefaultURL: "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+		DefaultURL: "https://raw.githubusercontent.com/BerriAI/litellm/main/modelNameprices_and_context_window.json",
 		CacheFile:  "litellm_prices.json",
 		Parse:      parseLiteLLMPrices,
 	},
@@ -87,11 +92,11 @@ var priceSources = []priceSource{
 }
 
 type priceCache struct {
-	URL       string                `json:"url"`
-	FetchedAt time.Time             `json:"fetched_at,omitzero"`
-	Prices    map[string]ModelPrice `json:"prices,omitempty"`
-	Failures  int                   `json:"failures,omitempty"`
-	RetryAt   time.Time             `json:"retry_at,omitzero"`
+	URL       string                      `json:"url"`
+	FetchedAt time.Time                   `json:"fetched_at,omitzero"`
+	Prices    map[string]model.ModelPrice `json:"prices,omitempty"`
+	Failures  int                         `json:"failures,omitempty"`
+	RetryAt   time.Time                   `json:"retry_at,omitzero"`
 }
 
 var priceMem struct {
@@ -146,7 +151,7 @@ func (s priceSource) writeCache(c *priceCache) {
 	}
 }
 
-func (s priceSource) fetch(url string) (map[string]ModelPrice, error) {
+func (s priceSource) fetch(url string) (map[string]model.ModelPrice, error) {
 	client := &http.Client{Timeout: priceFetchWait}
 	resp, err := client.Get(url)
 	if err != nil {
@@ -161,7 +166,7 @@ func (s priceSource) fetch(url string) (map[string]ModelPrice, error) {
 
 // load returns the source's prices, from the cache when it is fresh and
 // fetching otherwise.
-func (s priceSource) load() map[string]ModelPrice {
+func (s priceSource) load() map[string]model.ModelPrice {
 	url := s.url()
 	if strings.EqualFold(url, "off") {
 		return nil
@@ -203,8 +208,8 @@ func (c *priceCache) fresh(now time.Time) bool {
 	return !c.FetchedAt.IsZero() && now.Sub(c.FetchedAt) < priceCacheTTL && !now.Before(c.FetchedAt)
 }
 
-// resetRemotePrices drops every cached price list, in memory and on disk.
-func resetRemotePrices() {
+// Reset drops every cached price list, in memory and on disk.
+func Reset() {
 	priceMem.Lock()
 	priceMem.c = nil
 	priceMem.Unlock()
@@ -214,11 +219,11 @@ func resetRemotePrices() {
 }
 
 // loadOpenRouterPricing returns OpenRouter's prices (see priceSource.load).
-func loadOpenRouterPricing() map[string]ModelPrice { return priceSources[0].load() }
+func loadOpenRouterPricing() map[string]model.ModelPrice { return priceSources[0].load() }
 
 // remotePrice looks model up in the remote lists, in order.
-func remotePrice(model string) (ModelPrice, string, bool) {
-	names := modelNameCandidates(model)
+func remotePrice(name string) (model.ModelPrice, string, bool) {
+	names := modelNameCandidates(name)
 	for _, s := range priceSources {
 		prices := s.load()
 		for _, name := range names {
@@ -227,24 +232,24 @@ func remotePrice(model string) (ModelPrice, string, bool) {
 			}
 		}
 	}
-	return ModelPrice{}, "", false
+	return model.ModelPrice{}, "", false
 }
 
-func builtinPrice(model string) (ModelPrice, bool) {
-	for _, name := range modelNameCandidates(model) {
-		if p, ok := builtinPrices[name]; ok {
+func builtinPrice(name string) (model.ModelPrice, bool) {
+	for _, n := range modelNameCandidates(name) {
+		if p, ok := builtinPrices[n]; ok {
 			return p, true
 		}
 	}
-	return ModelPrice{}, false
+	return model.ModelPrice{}, false
 }
 
 // ---------------------------------------------------------------------------
 // Parsers
 // ---------------------------------------------------------------------------
 
-func parseOpenRouterPrices(r io.Reader) (map[string]ModelPrice, error) {
-	var payload OpenRouterModelsResponse
+func parseOpenRouterPrices(r io.Reader) (map[string]model.ModelPrice, error) {
+	var payload openRouterModels
 	if err := json.NewDecoder(r).Decode(&payload); err != nil {
 		return nil, err
 	}
@@ -256,7 +261,7 @@ func parseOpenRouterPrices(r io.Reader) (map[string]ModelPrice, error) {
 // with USD per token. Names without a provider prefix ("claude-opus-5-5")
 // are the providers' own; prefixed ones ("gemini/gemini-2.5-pro") also
 // register their last part when no unprefixed entry has it.
-func parseLiteLLMPrices(r io.Reader) (map[string]ModelPrice, error) {
+func parseLiteLLMPrices(r io.Reader) (map[string]model.ModelPrice, error) {
 	var raw map[string]json.RawMessage
 	if err := json.NewDecoder(r).Decode(&raw); err != nil {
 		return nil, err
@@ -273,7 +278,7 @@ func parseLiteLLMPrices(r io.Reader) (map[string]ModelPrice, error) {
 		}
 		return *v * 1000
 	}
-	out := map[string]ModelPrice{}
+	out := map[string]model.ModelPrice{}
 	var prefixed []string
 	for name, msg := range raw {
 		if name == "sample_spec" {
@@ -284,7 +289,7 @@ func parseLiteLLMPrices(r io.Reader) (map[string]ModelPrice, error) {
 			continue
 		}
 		key := strings.ToLower(name)
-		out[key] = ModelPrice{
+		out[key] = model.ModelPrice{
 			InputPer1K: per1K(e.Input), OutputPer1K: per1K(e.Output),
 			CacheReadPer1K: per1K(e.CacheRead), CacheWritePer1K: per1K(e.CacheWrite),
 		}
@@ -308,7 +313,7 @@ var modelsDevFirstParty = []string{"anthropic", "openai", "google", "xai", "deep
 
 // parseModelsDevPrices reads models.dev's api.json: providers, each with
 // models whose cost is USD per million tokens.
-func parseModelsDevPrices(r io.Reader) (map[string]ModelPrice, error) {
+func parseModelsDevPrices(r io.Reader) (map[string]model.ModelPrice, error) {
 	var raw map[string]struct {
 		Models map[string]struct {
 			Cost *struct {
@@ -330,7 +335,7 @@ func parseModelsDevPrices(r io.Reader) (map[string]ModelPrice, error) {
 	sort.Strings(rest)
 	order = append(order, rest...)
 
-	out := map[string]ModelPrice{}
+	out := map[string]model.ModelPrice{}
 	for _, provider := range order {
 		ids := make([]string, 0, len(raw[provider].Models))
 		for id := range raw[provider].Models {
@@ -342,7 +347,7 @@ func parseModelsDevPrices(r io.Reader) (map[string]ModelPrice, error) {
 			if m.Cost == nil {
 				continue
 			}
-			p := ModelPrice{
+			p := model.ModelPrice{
 				InputPer1K: m.Cost.Input / 1000, OutputPer1K: m.Cost.Output / 1000,
 				CacheReadPer1K: m.Cost.CacheRead / 1000, CacheWritePer1K: m.Cost.CacheWrite / 1000,
 			}
@@ -372,8 +377,8 @@ var (
 // without a date suffix, then with a dashed version dotted as OpenRouter
 // writes it ("claude-sonnet-4-5-20250929" -> "claude-sonnet-4-5" ->
 // "claude-sonnet-4.5").
-func modelNameCandidates(model string) []string {
-	name := strings.ToLower(strings.TrimSpace(model))
+func modelNameCandidates(modelName string) []string {
+	name := strings.ToLower(strings.TrimSpace(modelName))
 	name = strings.TrimSuffix(name, "[1m]")
 	out := []string{name}
 	base := modelDateSuffixRe.ReplaceAllString(name, "")
@@ -388,7 +393,7 @@ func modelNameCandidates(model string) []string {
 
 // cacheRates returns the per-1K rates for cache reads and writes, falling back
 // to shares of the input rate when the rate is unknown (0).
-func cacheRates(p ModelPrice) (read, write float64) {
+func cacheRates(p model.ModelPrice) (read, write float64) {
 	read, write = p.CacheReadPer1K, p.CacheWritePer1K
 	if read == 0 {
 		read = p.InputPer1K * defaultCacheReadShare
@@ -397,4 +402,137 @@ func cacheRates(p ModelPrice) (read, write float64) {
 		write = p.InputPer1K * defaultCacheWriteShare
 	}
 	return read, write
+}
+
+// ---------------------------------------------------------------------------
+// OpenRouter
+// ---------------------------------------------------------------------------
+
+type openRouterPricing struct {
+	Prompt          string `json:"prompt"`
+	Completion      string `json:"completion"`
+	InputCacheRead  string `json:"input_cache_read"`
+	InputCacheWrite string `json:"input_cache_write"`
+}
+
+type openRouterEntry struct {
+	ID      string            `json:"id"`
+	Pricing openRouterPricing `json:"pricing"`
+}
+
+type openRouterModels struct {
+	Data []openRouterEntry `json:"data"`
+}
+
+func parseOpenRouterRate(raw string) float64 {
+	if raw == "" {
+		return 0
+	}
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0
+	}
+	return value * 1000
+}
+
+func registerOpenRouterAlias(prices map[string]model.ModelPrice, id string, price model.ModelPrice) {
+	key := strings.ToLower(strings.TrimSpace(id))
+	if key == "" {
+		return
+	}
+	prices[key] = price
+	if trimmed := strings.TrimPrefix(key, "~"); trimmed != key {
+		prices[trimmed] = price
+		key = trimmed
+	}
+	if idx := strings.LastIndex(key, "/"); idx >= 0 && idx+1 < len(key) {
+		prices[key[idx+1:]] = price
+	}
+}
+
+func FetchOpenRouter() (map[string]model.ModelPrice, map[string]model.ModelPrice, error) {
+	url := priceSources[0].url()
+	if strings.EqualFold(url, "off") {
+		return nil, nil, fmt.Errorf("OpenRouter pricing sync is disabled via ATRACK_OPENROUTER_MODELS_URL=off")
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil, fmt.Errorf("unexpected OpenRouter status: %s", resp.Status)
+	}
+
+	var payload openRouterModels
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, nil, err
+	}
+	canonical, aliases := openRouterPriceMaps(payload)
+	return canonical, aliases, nil
+}
+
+// openRouterPriceMaps returns prices by OpenRouter id and by alias (id
+// without the provider prefix or "~").
+func openRouterPriceMaps(payload openRouterModels) (canonical, aliases map[string]model.ModelPrice) {
+	canonical = make(map[string]model.ModelPrice)
+	aliases = make(map[string]model.ModelPrice)
+	for _, entry := range payload.Data {
+		id := strings.ToLower(strings.TrimSpace(entry.ID))
+		if id == "" {
+			continue
+		}
+		price := model.ModelPrice{
+			InputPer1K:      parseOpenRouterRate(entry.Pricing.Prompt),
+			OutputPer1K:     parseOpenRouterRate(entry.Pricing.Completion),
+			CacheReadPer1K:  parseOpenRouterRate(entry.Pricing.InputCacheRead),
+			CacheWritePer1K: parseOpenRouterRate(entry.Pricing.InputCacheWrite),
+		}
+		canonical[id] = price
+		registerOpenRouterAlias(aliases, entry.ID, price)
+	}
+	return canonical, aliases
+}
+
+// ---------------------------------------------------------------------------
+// Lookup and cost
+// ---------------------------------------------------------------------------
+
+// Find returns the price of the named model: from configured (the config's
+// pricing.models, matched case-insensitively), else from the remote lists,
+// else from the built-in table.
+func Find(configured map[string]model.ModelPrice, name string) (model.ModelPrice, bool) {
+	for n, price := range configured {
+		if strings.EqualFold(n, name) {
+			return price, true
+		}
+	}
+	if price, _, ok := remotePrice(name); ok {
+		return price, true
+	}
+	return builtinPrice(name)
+}
+
+// Cost returns what the entry's tokens cost at price, in the price's
+// currency.
+func Cost(price model.ModelPrice, e model.LogEntry) float64 {
+	read, write := cacheRates(price)
+	cost := float64(e.TokensIn)*price.InputPer1K +
+		float64(e.TokensOut)*price.OutputPer1K +
+		float64(e.CacheTokens)*read +
+		float64(e.CacheWriteTokens)*write
+	return cost / 1000.0
+}
+
+// LogCost prices an entry with cfg's prices; an entry without a model is
+// priced as cfg's default model. ok is false when the model has no price.
+func LogCost(cfg model.Config, e model.LogEntry) (cost float64, ok bool) {
+	price, ok := Find(cfg.Pricing.Models, storage.EntryModel(e, cfg.DefaultModel))
+	if !ok {
+		return 0, false
+	}
+	return Cost(price, e), true
 }

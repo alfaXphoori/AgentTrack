@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/alfaXphoori/AgentTrack/internal/model"
+	"github.com/alfaXphoori/AgentTrack/internal/pricing"
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -205,7 +206,7 @@ func createOverviewTab() (tview.Primitive, func()) {
 				filteredLogs = append(filteredLogs, l)
 				tIn += l.TokensIn
 				tOut += l.TokensOut
-				if c, ok := calculateLogCost(l); ok {
+				if c, ok := pricing.LogCost(config, l); ok {
 					cost += c
 				}
 				m := logModel(l)
@@ -318,7 +319,7 @@ func createLogsTab(app *tview.Application) tview.Primitive {
 
 	renderDetail := func(l LogEntry) {
 		costStr := "n/a"
-		if c, ok := calculateLogCost(l); ok {
+		if c, ok := pricing.LogCost(config, l); ok {
 			costStr = fmt.Sprintf("%s %.4f", config.Pricing.Currency, c)
 		}
 
@@ -614,7 +615,7 @@ func createTrendsTab() (tview.Primitive, func()) {
 			row := daily[key]
 			row.Logs++
 			row.Tokens += log.TokensIn + log.TokensOut
-			if cost, ok := calculateLogCost(log); ok {
+			if cost, ok := pricing.LogCost(config, log); ok {
 				row.Cost += cost
 			}
 		}
@@ -829,7 +830,7 @@ func createCostTab() (tview.Primitive, func()) {
 		var hasToday, hasWeek, hasMonth, hasTotal bool
 
 		for _, log := range logs {
-			cost, ok := calculateLogCost(log)
+			cost, ok := pricing.LogCost(config, log)
 			if !ok {
 				continue
 			}
@@ -975,7 +976,7 @@ func createSearchTab(app *tview.Application) tview.Primitive {
 
 		l := filteredLogs[row-1]
 		costStr := "n/a"
-		if c, ok := calculateLogCost(l); ok {
+		if c, ok := pricing.LogCost(config, l); ok {
 			costStr = fmt.Sprintf("%s %.4f", config.Pricing.Currency, c)
 		}
 
