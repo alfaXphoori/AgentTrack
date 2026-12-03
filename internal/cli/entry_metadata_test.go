@@ -1,9 +1,11 @@
-package app
+package cli
 
 import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 )
 
 // addLog files a watcher entry under the time it happened, in the configured
@@ -12,7 +14,7 @@ func TestAddLogUsesRecordTimeAndNoWorkspaceGuess(t *testing.T) {
 	isolateHome(t)
 	loadConfig()
 	config.Timezone = "Asia/Bangkok"
-	addWatcherLog(LogEntry{Category: "AutoLog", Question: "q", Model: "m", Timestamp: "2026-10-31T20:30:00Z", SourceID: "t:s:1"})
+	addWatcherLog(model.LogEntry{Category: "AutoLog", Question: "q", Model: "m", Timestamp: "2026-10-31T20:30:00Z", SourceID: "t:s:1"})
 	logs := getLogsFromAllFiles()
 	if len(logs) != 1 {
 		t.Fatalf("got %d logs", len(logs))
@@ -28,7 +30,7 @@ func TestAddLogUsesRecordTimeAndNoWorkspaceGuess(t *testing.T) {
 		t.Fatalf("watcher entry got workspace %q branch %q from the process", e.Workspace, e.GitBranch)
 	}
 
-	addLog(LogEntry{Message: "manual"})
+	addLog(model.LogEntry{Message: "manual"})
 	if logs := getLogsFromAllFiles(); len(logs) != 2 || logs[1].Workspace == "" {
 		t.Fatalf("a manual entry still takes the current directory")
 	}

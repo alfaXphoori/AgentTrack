@@ -1,7 +1,7 @@
 package main
 
-import "github.com/alfaXphoori/AgentTrack/internal/app"
+import "github.com/alfaXphoori/AgentTrack/internal/cli"
 
 func main() {
-	app.Run()
+	cli.Run()
 }

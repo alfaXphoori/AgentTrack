@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/rules"
 )
 
@@ -183,7 +184,7 @@ func runAgentCmd(args []string) int {
 		toolCount += strings.Count(outputStr, kw)
 	}
 
-	entry := LogEntry{
+	entry := model.LogEntry{
 		Category:    "ActiveRun",
 		Question:    question,
 		Answer:      outputStr,

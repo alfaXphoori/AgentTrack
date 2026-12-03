@@ -1,13 +1,17 @@
-package app
+package cli
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
+)
 
 func TestAddLogSkipsKnownSourceID(t *testing.T) {
 	isolateHome(t)
 	loadConfig()
-	e := LogEntry{Category: "AutoLog", Question: "q", Answer: "a", SessionID: "s", SourceID: `tool:s:"1"<x>`}
+	e := model.LogEntry{Category: "AutoLog", Question: "q", Answer: "a", SessionID: "s", SourceID: `tool:s:"1"<x>`}
 	addLog(e)
-	addLog(LogEntry{Category: "AutoLog", Question: "other", SessionID: "s2"})
+	addLog(model.LogEntry{Category: "AutoLog", Question: "other", SessionID: "s2"})
 	addLog(e) // not the last line any more, still a duplicate
 	if logs := getLogsFromAllFiles(); len(logs) != 2 {
 		t.Fatalf("got %d entries, want 2", len(logs))
@@ -19,12 +23,12 @@ func TestAddLogSkipsKnownSourceID(t *testing.T) {
 func TestAddWatcherLogUsesSavedPrices(t *testing.T) {
 	isolateHome(t)
 	loadConfig()
-	config.Pricing.Models = map[string]ModelPrice{"m": {InputPer1K: 1}}
+	config.Pricing.Models = map[string]model.ModelPrice{"m": {InputPer1K: 1}}
 	if err := saveConfig(); err != nil {
 		t.Fatal(err)
 	}
 	config.Pricing.Models = nil // what the watcher loaded earlier
-	captureStdout(t, func() { addWatcherLog(LogEntry{Model: "m", TokensIn: 1000, Question: "q", SessionID: "s"}) })
+	captureStdout(t, func() { addWatcherLog(model.LogEntry{Model: "m", TokensIn: 1000, Question: "q", SessionID: "s"}) })
 	logs := getLogsFromAllFiles()
 	if len(logs) != 1 || logs[0].Cost != 1 {
 		t.Fatalf("logs = %+v, want one entry costing 1", logs)
@@ -36,13 +40,13 @@ func TestAddWatcherLogUsesSavedPrices(t *testing.T) {
 func TestWatchEnvUsesLogPricingAndTokens(t *testing.T) {
 	isolateHome(t)
 	loadConfig()
-	config.Pricing.Models = map[string]ModelPrice{"m": {InputPer1K: 1}}
+	config.Pricing.Models = map[string]model.ModelPrice{"m": {InputPer1K: 1}}
 	config.TokenEstimation.Enabled = true
 	if err := saveConfig(); err != nil {
 		t.Fatal(err)
 	}
 	env := watchEnv()
-	env.Write(LogEntry{Model: "m", TokensIn: 1000, Question: "q", SessionID: "s"})
+	env.Write(model.LogEntry{Model: "m", TokensIn: 1000, Question: "q", SessionID: "s"})
 	logs := env.Logs()
 	if len(logs) != 1 || logs[0].Cost != 1 || logs[0].Workspace != "" {
 		t.Fatalf("logs = %+v, want one priced entry without a guessed workspace", logs)

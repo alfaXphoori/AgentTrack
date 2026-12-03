@@ -1,4 +1,4 @@
-package app
+package cli
 
 import (
 	"bytes"
@@ -14,12 +14,12 @@ import (
 	"github.com/alfaXphoori/AgentTrack/internal/model"
 )
 
-func readLogsFile(t *testing.T, path string) []LogEntry {
+func readLogsFile(t *testing.T, path string) []model.LogEntry {
 	t.Helper()
 	return readLogsFromFile(path)
 }
 
-func writeLogsFile(t *testing.T, path string, logs []LogEntry) {
+func writeLogsFile(t *testing.T, path string, logs []model.LogEntry) {
 	t.Helper()
 	saveLogsToFile(path, logs)
 }
@@ -362,7 +362,7 @@ func TestRenderLogsHandlesShortTimestampAndCategory(t *testing.T) {
 		config = oldConfig
 	}()
 
-	logs := []LogEntry{{
+	logs := []model.LogEntry{{
 		Timestamp: "bad",
 		Category:  "QA",
 		Message:   "short fields",

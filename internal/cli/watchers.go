@@ -1,9 +1,10 @@
-package app
+package cli
 
 import (
 	"fmt"
 	"os"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/pricing"
 	"github.com/alfaXphoori/AgentTrack/internal/watch"
 	"github.com/alfaXphoori/AgentTrack/internal/watch/claude"
@@ -23,7 +24,7 @@ func watchEnv() watch.Env {
 }
 
 // addWatcherLog prices and writes one entry a watcher read from a transcript.
-func addWatcherLog(entry LogEntry) {
+func addWatcherLog(entry model.LogEntry) {
 	entry.FromWatcher = true
 	// A long-running watcher prices each entry with the prices saved now.
 	if cost, ok := pricing.LogCost(readConfig(), entry); ok {
