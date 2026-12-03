@@ -18,6 +18,7 @@ import (
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
 	"github.com/alfaXphoori/AgentTrack/internal/pricing"
 	"github.com/alfaXphoori/AgentTrack/internal/rules"
+	"github.com/alfaXphoori/AgentTrack/internal/stats"
 	"github.com/alfaXphoori/AgentTrack/internal/storage"
 	"github.com/alfaXphoori/AgentTrack/internal/tokens"
 	"github.com/alfaXphoori/AgentTrack/internal/watch/aider"
@@ -126,13 +127,7 @@ func shortCategory(category string) string {
 	return category[:4]
 }
 
-func getConfigLocation() *time.Location {
-	loc, _ := time.LoadLocation(config.Timezone)
-	if loc == nil {
-		return time.Local
-	}
-	return loc
-}
+func getConfigLocation() *time.Location { return config.Location() }
 
 func normalizeTags(raw string) []string {
 	if raw == "" {
@@ -1754,46 +1749,7 @@ func updateConfig(key string, values []string) {
 	}
 }
 
-type ModelStats struct {
-	Model     string
-	Logs      int
-	TokensIn  int
-	TokensOut int
-	Cost      float64
-	HasCost   bool
-}
-
-func collectModelStats(logs []LogEntry) []ModelStats {
-	statsByModel := make(map[string]*ModelStats)
-	for _, log := range logs {
-		model := logModel(log)
-		if statsByModel[model] == nil {
-			statsByModel[model] = &ModelStats{Model: model}
-		}
-		row := statsByModel[model]
-		row.Logs++
-		row.TokensIn += log.TokensIn
-		row.TokensOut += log.TokensOut
-		if cost, ok := pricing.LogCost(config, log); ok {
-			row.Cost += cost
-			row.HasCost = true
-		}
-	}
-
-	var rows []ModelStats
-	for _, row := range statsByModel {
-		rows = append(rows, *row)
-	}
-
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Logs == rows[j].Logs {
-			return strings.ToLower(rows[i].Model) < strings.ToLower(rows[j].Model)
-		}
-		return rows[i].Logs > rows[j].Logs
-	})
-
-	return rows
-}
+func collectModelStats(logs []LogEntry) []stats.ModelRow { return stats.ByModel(config, logs) }
 
 func showStats() {
 	loadConfig()

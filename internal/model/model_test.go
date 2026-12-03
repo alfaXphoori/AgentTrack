@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // File and FromWatcher are process-local; they were unexported fields before
@@ -30,5 +31,16 @@ func TestDefaultConfig(t *testing.T) {
 	c := DefaultConfig()
 	if c.Storage.LogFilePrefix != "atrack_logs" || c.Storage.Rotation != "monthly" || c.Pricing.Models == nil || c.AutoRun {
 		t.Fatalf("DefaultConfig = %+v", c)
+	}
+}
+
+func TestConfigLocation(t *testing.T) {
+	if loc := (Config{Timezone: "Asia/Bangkok"}).Location(); loc.String() != "Asia/Bangkok" {
+		t.Fatalf("Location = %v", loc)
+	}
+	for _, tz := range []string{"", "No/Such_Zone"} {
+		if loc := (Config{Timezone: tz}).Location(); loc != time.Local && tz != "" {
+			t.Fatalf("Location(%q) = %v, want local", tz, loc)
+		}
 	}
 }

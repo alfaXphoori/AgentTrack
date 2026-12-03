@@ -137,3 +137,13 @@ func DefaultConfig() Config {
 		},
 	}
 }
+
+// Location returns the configured time zone, or the local one when it is
+// unset or unknown.
+func (c Config) Location() *time.Location {
+	loc, _ := time.LoadLocation(c.Timezone)
+	if loc == nil {
+		return time.Local
+	}
+	return loc
+}
