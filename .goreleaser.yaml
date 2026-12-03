@@ -92,6 +92,9 @@ scoops:
     post_install:
       - "& \"$dir\\atrack.exe\" autostart install"
 
+# Releases pass --release-notes with the README's "What's New in <tag>"
+# section (scripts/release-notes.sh), which replaces this changelog.
+# It is used only when goreleaser runs without that flag.
 changelog:
   sort: asc
   filters:
