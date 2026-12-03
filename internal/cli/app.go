@@ -178,52 +178,10 @@ func parseDateFilters(args []string) (model.DateFilter, []string, error) {
 	return filter, remaining, nil
 }
 
-type countRow struct {
-	k string
-	v int
-}
-
-// sortCounts orders counts by count, highest first, and equal counts by
-// name (case-insensitive, then exact) so the output never depends on map
-// iteration order.
-func sortCounts(counts map[string]int) []countRow {
-	rows := make([]countRow, 0, len(counts))
-	for k, v := range counts {
-		rows = append(rows, countRow{k, v})
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].v != rows[j].v {
-			return rows[i].v > rows[j].v
-		}
-		if li, lj := strings.ToLower(rows[i].k), strings.ToLower(rows[j].k); li != lj {
-			return li < lj
-		}
-		return rows[i].k < rows[j].k
-	})
-	return rows
-}
-
 func renderUsageSummary(itemLabel string, counts map[string]int) {
-	type summaryRow struct {
-		Name  string
-		Count int
-	}
-
-	var rows []summaryRow
-	for name, count := range counts {
-		rows = append(rows, summaryRow{Name: name, Count: count})
-	}
-
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Count == rows[j].Count {
-			return strings.ToLower(rows[i].Name) < strings.ToLower(rows[j].Name)
-		}
-		return rows[i].Count > rows[j].Count
-	})
-
 	fmt.Printf("%s%-4s | %-30s | %-5s%s\n", ColorBold, "ID", itemLabel, "Count", ColorReset)
 	fmt.Println(ColorGray + strings.Repeat("=", 50) + ColorReset)
-	for i, row := range rows {
+	for i, row := range stats.SortCounts(counts) {
 		fmt.Printf(ColorBlue+"#%-3d"+ColorReset+" | "+ColorGreen+"%-30s"+ColorReset+" | "+ColorYellow+"%-5d"+ColorReset+"\n", i, row.Name, row.Count)
 	}
 }
@@ -1916,28 +1874,28 @@ func showSummary(period string) {
 	if len(models) > 0 {
 		fmt.Println()
 		fmt.Printf("%sModels used:%s\n", ColorCyan, ColorReset)
-		sorted := sortCounts(models)
+		sorted := stats.SortCounts(models)
 		for _, item := range sorted {
-			fmt.Printf("  %-30s %s%d logs%s\n", item.k, ColorGreen, item.v, ColorReset)
+			fmt.Printf("  %-30s %s%d logs%s\n", item.Name, ColorGreen, item.Count, ColorReset)
 		}
 	}
 
 	if len(categories) > 0 {
 		fmt.Println()
 		fmt.Printf("%sCategories:%s\n", ColorCyan, ColorReset)
-		sorted := sortCounts(categories)
+		sorted := stats.SortCounts(categories)
 		for _, item := range sorted {
-			fmt.Printf("  %-20s %s%d%s\n", item.k, ColorGreen, item.v, ColorReset)
+			fmt.Printf("  %-20s %s%d%s\n", item.Name, ColorGreen, item.Count, ColorReset)
 		}
 	}
 
 	if len(tagCounts) > 0 {
 		fmt.Println()
 		fmt.Printf("%sTags:%s\n", ColorCyan, ColorReset)
-		sorted := sortCounts(tagCounts)
+		sorted := stats.SortCounts(tagCounts)
 		tags := []string{}
 		for _, item := range sorted {
-			tags = append(tags, fmt.Sprintf("%s(%d)", item.k, item.v))
+			tags = append(tags, fmt.Sprintf("%s(%d)", item.Name, item.Count))
 		}
 		fmt.Printf("  %s\n", strings.Join(tags, "  "))
 	}
@@ -1961,20 +1919,12 @@ func showTagList() {
 		return
 	}
 
-	type kv struct {
-		k string
-		v int
-	}
-	var sorted []kv
-	for k, v := range tagCounts {
-		sorted = append(sorted, kv{k, v})
-	}
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].v > sorted[j].v })
+	sorted := stats.SortCounts(tagCounts)
 
 	fmt.Printf("%s%-24s | %s%s\n", ColorBold, "Tag", "Count", ColorReset)
 	fmt.Println(ColorGray + strings.Repeat("=", 36) + ColorReset)
 	for _, item := range sorted {
-		fmt.Printf("%-24s | %s%d%s\n", item.k, ColorGreen, item.v, ColorReset)
+		fmt.Printf("%-24s | %s%d%s\n", item.Name, ColorGreen, item.Count, ColorReset)
 	}
 }
 
