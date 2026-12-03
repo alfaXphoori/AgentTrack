@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/pricing"
 	"github.com/alfaXphoori/AgentTrack/internal/storage"
 	"github.com/pkoukk/tiktoken-go"
 )
@@ -53,22 +53,6 @@ const (
 var config Config
 var appDir string
 
-type OpenRouterModelPricing struct {
-	Prompt          string `json:"prompt"`
-	Completion      string `json:"completion"`
-	InputCacheRead  string `json:"input_cache_read"`
-	InputCacheWrite string `json:"input_cache_write"`
-}
-
-type OpenRouterModelEntry struct {
-	ID      string                 `json:"id"`
-	Pricing OpenRouterModelPricing `json:"pricing"`
-}
-
-type OpenRouterModelsResponse struct {
-	Data []OpenRouterModelEntry `json:"data"`
-}
-
 const splashBanner = `
      ___                       _   _____              _   
     / _ \                     | | |_   _|            | |  
@@ -79,33 +63,41 @@ const splashBanner = `
           __/ |                                           
          |___/                                            `
 
+// loadConfig reads the config into the config and appDir globals.
 func loadConfig() {
 	appDir = paths.AppDir()
-	config = model.DefaultConfig()
+	config = readConfig()
+}
 
-	configPath := filepath.Join(appDir, "config.json")
+// readConfig returns the config from <data dir>/config.json, with defaults
+// for missing settings; it writes the default config when there is none.
+func readConfig() Config {
+	cfg := model.DefaultConfig()
+
+	configPath := filepath.Join(paths.AppDir(), "config.json")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		data, _ := json.MarshalIndent(config, "", "  ")
+		data, _ := json.MarshalIndent(cfg, "", "  ")
 		os.WriteFile(configPath, data, paths.PrivateFilePerm)
 	} else {
 		data, err := os.ReadFile(configPath)
 		if err == nil {
-			json.Unmarshal(data, &config)
+			json.Unmarshal(data, &cfg)
 		}
 	}
 
 	// Apply defaults for new fields if they are missing
-	if config.Budget.MaxMonthlyCost == 0 && config.Budget.AlertThreshold == 0 {
-		config.Budget.MaxMonthlyCost = 10.0
-		config.Budget.AlertThreshold = 0.8
+	if cfg.Budget.MaxMonthlyCost == 0 && cfg.Budget.AlertThreshold == 0 {
+		cfg.Budget.MaxMonthlyCost = 10.0
+		cfg.Budget.AlertThreshold = 0.8
 	}
-	if config.Budget.WasteThresholdTokens == 0 {
-		config.Budget.WasteThresholdTokens = 100000
+	if cfg.Budget.WasteThresholdTokens == 0 {
+		cfg.Budget.WasteThresholdTokens = 100000
 	}
 
-	if config.Storage.LogFilePrefix == "" {
-		config.Storage.LogFilePrefix = "atrack_logs"
+	if cfg.Storage.LogFilePrefix == "" {
+		cfg.Storage.LogFilePrefix = "atrack_logs"
 	}
+	return cfg
 }
 
 func shortLogTime(timestamp string) string {
@@ -225,79 +217,6 @@ func renderUsageSummary(itemLabel string, counts map[string]int) {
 	}
 }
 
-func parseOpenRouterRate(raw string) float64 {
-	if raw == "" {
-		return 0
-	}
-	value, err := strconv.ParseFloat(raw, 64)
-	if err != nil {
-		return 0
-	}
-	return value * 1000
-}
-
-func registerOpenRouterAlias(prices map[string]ModelPrice, id string, price ModelPrice) {
-	key := strings.ToLower(strings.TrimSpace(id))
-	if key == "" {
-		return
-	}
-	prices[key] = price
-	if trimmed := strings.TrimPrefix(key, "~"); trimmed != key {
-		prices[trimmed] = price
-		key = trimmed
-	}
-	if idx := strings.LastIndex(key, "/"); idx >= 0 && idx+1 < len(key) {
-		prices[key[idx+1:]] = price
-	}
-}
-
-func fetchOpenRouterPricingData() (map[string]ModelPrice, map[string]ModelPrice, error) {
-	url := priceSources[0].url()
-	if strings.EqualFold(url, "off") {
-		return nil, nil, fmt.Errorf("OpenRouter pricing sync is disabled via ATRACK_OPENROUTER_MODELS_URL=off")
-	}
-
-	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get(url)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, nil, fmt.Errorf("unexpected OpenRouter status: %s", resp.Status)
-	}
-
-	var payload OpenRouterModelsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, nil, err
-	}
-	canonical, aliases := openRouterPriceMaps(payload)
-	return canonical, aliases, nil
-}
-
-// openRouterPriceMaps returns prices by OpenRouter id and by alias (id
-// without the provider prefix or "~").
-func openRouterPriceMaps(payload OpenRouterModelsResponse) (canonical, aliases map[string]ModelPrice) {
-	canonical = make(map[string]ModelPrice)
-	aliases = make(map[string]ModelPrice)
-	for _, entry := range payload.Data {
-		id := strings.ToLower(strings.TrimSpace(entry.ID))
-		if id == "" {
-			continue
-		}
-		price := ModelPrice{
-			InputPer1K:      parseOpenRouterRate(entry.Pricing.Prompt),
-			OutputPer1K:     parseOpenRouterRate(entry.Pricing.Completion),
-			CacheReadPer1K:  parseOpenRouterRate(entry.Pricing.InputCacheRead),
-			CacheWritePer1K: parseOpenRouterRate(entry.Pricing.InputCacheWrite),
-		}
-		canonical[id] = price
-		registerOpenRouterAlias(aliases, entry.ID, price)
-	}
-	return canonical, aliases
-}
-
 func sameModelPrice(a, b ModelPrice) bool {
 	return a == b
 }
@@ -332,7 +251,7 @@ func collectModelNamesForPricingSync() []string {
 func syncOpenRouterPricing(args []string) {
 	loadConfig()
 
-	canonical, aliases, err := fetchOpenRouterPricingData()
+	canonical, aliases, err := pricing.FetchOpenRouter()
 	if err != nil {
 		fmt.Printf("Error fetching OpenRouter pricing: %v\n", err)
 		return
@@ -413,7 +332,7 @@ func syncOpenRouterPricing(args []string) {
 		return
 	}
 
-	resetRemotePrices()
+	pricing.Reset()
 
 	fmt.Printf("OpenRouter pricing synced. Added: %d | Updated: %d | Unchanged: %d", added, updated, unchanged)
 	if len(missing) > 0 {
@@ -426,32 +345,6 @@ func syncOpenRouterPricing(args []string) {
 	if len(missing) > 0 {
 		fmt.Printf("Missing models: %s\n", strings.Join(missing, ", "))
 	}
-}
-
-func findModelPrice(model string) (ModelPrice, bool) {
-	for name, price := range config.Pricing.Models {
-		if strings.EqualFold(name, model) {
-			return price, true
-		}
-	}
-	if price, _, ok := remotePrice(model); ok {
-		return price, true
-	}
-	return builtinPrice(model)
-}
-
-func calculateLogCost(log LogEntry) (float64, bool) {
-	price, ok := findModelPrice(logModel(log))
-	if !ok {
-		return 0, false
-	}
-
-	read, write := cacheRates(price)
-	cost := float64(log.TokensIn)*price.InputPer1K +
-		float64(log.TokensOut)*price.OutputPer1K +
-		float64(log.CacheTokens)*read +
-		float64(log.CacheWriteTokens)*write
-	return cost / 1000.0, true
 }
 
 func estimateTokens(text string) int {
@@ -1013,7 +906,7 @@ func resetAppData(skipConfirm bool) {
 		return
 	}
 
-	resetRemotePrices()
+	pricing.Reset()
 	fmt.Println("AgentTrack has been reset (logs deleted, config restored to defaults).")
 }
 
@@ -1559,9 +1452,8 @@ func Run() {
 			Tags:        tags,
 		}
 
-		// Calculate cost if pricing is available
-		loadConfig()
-		if cost, ok := calculateLogCost(entry); ok {
+		// Calculate cost if pricing is available, with the prices saved now.
+		if cost, ok := pricing.LogCost(readConfig(), entry); ok {
 			entry.Cost = cost
 		}
 
@@ -1928,7 +1820,7 @@ func priceField(p *ModelPrice, field string) *float64 {
 
 func getConfigValue(key string) (string, error) {
 	if model, field, ok := parsePricingKey(key); ok {
-		price, exists := findModelPrice(model)
+		price, exists := pricing.Find(config.Pricing.Models, model)
 		if !exists {
 			return "", fmt.Errorf("pricing not configured for model: %s", model)
 		}
@@ -2142,7 +2034,7 @@ func collectModelStats(logs []LogEntry) []ModelStats {
 		row.Logs++
 		row.TokensIn += log.TokensIn
 		row.TokensOut += log.TokensOut
-		if cost, ok := calculateLogCost(log); ok {
+		if cost, ok := pricing.LogCost(config, log); ok {
 			row.Cost += cost
 			row.HasCost = true
 		}

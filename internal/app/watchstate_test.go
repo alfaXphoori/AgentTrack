@@ -212,3 +212,20 @@ func TestAddLogSkipsKnownSourceID(t *testing.T) {
 		t.Fatalf("got %d entries, want 2", len(logs))
 	}
 }
+
+// A long-running watcher prices with the prices saved now, not the ones it
+// loaded at start.
+func TestAddWatcherLogUsesSavedPrices(t *testing.T) {
+	isolateHome(t)
+	loadConfig()
+	config.Pricing.Models = map[string]ModelPrice{"m": {InputPer1K: 1}}
+	if err := saveConfig(); err != nil {
+		t.Fatal(err)
+	}
+	config.Pricing.Models = nil // what the watcher loaded earlier
+	captureStdout(t, func() { addWatcherLog(LogEntry{Model: "m", TokensIn: 1000, Question: "q", SessionID: "s"}) })
+	logs := getLogsFromAllFiles()
+	if len(logs) != 1 || logs[0].Cost != 1 {
+		t.Fatalf("logs = %+v, want one entry costing 1", logs)
+	}
+}

@@ -64,3 +64,17 @@ func TestConfigGetBudgetKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigSetCacheRate(t *testing.T) {
+	isolateHome(t)
+	loadConfig()
+	model, field, ok := parsePricingKey("pricing.My Model.cache_write_per_1k")
+	if !ok || model != "My Model" || field != "cache_write_per_1k" {
+		t.Fatalf("parsePricingKey = %q %q %v", model, field, ok)
+	}
+	var p ModelPrice
+	*priceField(&p, "cache_read_per_1k") = 0.5
+	if p.CacheReadPer1K != 0.5 || p.InputPer1K != 0 {
+		t.Fatalf("priceField set the wrong rate: %+v", p)
+	}
+}
