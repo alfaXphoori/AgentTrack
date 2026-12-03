@@ -3,7 +3,7 @@
 
 ### ⚡ AI Activity Tracker for the Terminal
 
-[![Version](https://img.shields.io/badge/version-0.17.1-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
+[![Version](https://img.shields.io/badge/version-0.17.2-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=for-the-badge)](#-installation)
@@ -17,7 +17,7 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 
 ---
 
-## ✨ Unreleased (next release)
+## ✨ What's New in v0.17.2
 - **Security: no shell injection through prompts.** The Copilot shell hooks pass your arguments straight to `atrack run -- copilot "$@"`; prompt text such as `$(...)` or backticks is never executed. The logging rule written by `atrack init` single-quotes its arguments.
 - **`atrack run` runs your command exactly once** and exits with its exit code (127 not found, 126 not executable, 128+signal). With piped input it no longer hangs.
 - **Correct token totals:** Antigravity and Codex usage is now logged per turn instead of repeating the session total on every turn.
@@ -25,6 +25,13 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 - **Private by default:** the data directory is `0700` and its files `0600`; existing installs are tightened automatically. macOS service logs moved out of `/tmp`.
 - **`atrack init` stops double-logging:** Claude Code, Codex, Gemini CLI / Antigravity, Copilot and Aider are tracked by background watchers, so `init` no longer injects the rule into them, and it no longer writes Aider or Open Interpreter configs. Re-running `init` keeps `uninstall-rules` fully reversible, and `uninstall-rules` keeps files you edited.
 - **`atrack report` honours its timeframe** (`today`, `week`, `month`, `all`, a date, or `--from/--to`).
+- **Each turn logged exactly once:** the watchers keep a byte offset and the IDs of turns already logged per session file, so a turn is no longer logged twice or skipped between passes. A file rewritten in place is re-primed, not re-logged. Existing per-session counts are migrated, and every entry carries a `source_id` that blocks duplicates.
+- **No more 1 MB line limit:** one large tool output no longer stops a Claude, Codex or Copilot CLI session from being read.
+- **Entries describe the real turn:** time, workspace and git branch come from the transcript instead of the background watcher. Claude Code entries carry billed usage summed over the turn's API calls, and cache writes are kept apart from cache reads.
+- **Better prices:** prices are cached on disk for 24 hours and come from the config, OpenRouter, LiteLLM, models.dev, then a built-in table. Cache reads and writes are priced at the model's cache rates. Set `ATRACK_LITELLM_PRICES_URL` / `ATRACK_MODELSDEV_URL` to `off` to skip a source.
+- **Offline token counting:** the `cl100k_base` table is bundled, so estimates never download it.
+- **Updates keep your turns:** `atrack update` restarts the service on the new binary only when auto-run is on, and no longer marks unseen turns as logged. The service also starts for Antigravity-only setups.
+- **Watcher state follows `ATRACK_HOME`.** Go 1.26 is now required to build from source.
 
 ## ✨ What's New in v0.17.1
 - **Antigravity Real Billed Tokens:** Recover Antigravity's true per-request usage (input / output / cache) from its live `statusLine` hook — its session transcript records none. Point AgentTrack at a hook capture log via `ATRACK_AGY_HOOK_LOG` (default `~/agy_statusline_capture.jsonl`); matching sessions then report real billed tokens (tagged `billed:statusline-hook`) instead of a content-only estimate. Inert when no capture is present.
