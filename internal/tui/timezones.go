@@ -1,4 +1,4 @@
-package app
+package tui
 
 import (
 	"os"
@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// ListAllTimezones returns a list of all IANA timezones found in the system
-func ListAllTimezones() []string {
+// listTimezones returns a list of all IANA timezones found in the system
+func listTimezones() []string {
 	zonesMap := make(map[string]bool)
 
 	// Common paths for zoneinfo on various systems
