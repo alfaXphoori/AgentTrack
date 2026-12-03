@@ -1,8 +1,10 @@
-package app
+package tokens
 
 import (
 	"os"
 	"testing"
+
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 )
 
 // Token counting uses the embedded table: it must work without the network
@@ -11,14 +13,18 @@ func TestEstimateTokensIsOffline(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("TIKTOKEN_CACHE_DIR", cache)
 	t.Setenv("DATA_GYM_CACHE_DIR", cache)
-	loadConfig()
-	config.TokenEstimation.Enabled = true
+	cfg := model.DefaultConfig().TokenEstimation
+	cfg.Enabled = true
 
-	if got := estimateTokens("hello world"); got != 2 {
-		t.Fatalf("estimateTokens(hello world) = %d, want 2 (cl100k_base)", got)
+	if got := Estimate("hello world", cfg); got != 2 {
+		t.Fatalf("Estimate(hello world) = %d, want 2 (cl100k_base)", got)
 	}
-	if got := estimateTokens("สวัสดีครับ AgentTrack"); got <= 0 {
-		t.Fatalf("estimateTokens(thai) = %d", got)
+	if got := Estimate("สวัสดีครับ AgentTrack", cfg); got <= 0 {
+		t.Fatalf("Estimate(thai) = %d", got)
+	}
+	cfg.Enabled = false
+	if got := Estimate("hello world", cfg); got != 0 {
+		t.Fatalf("Estimate with estimation off = %d, want 0", got)
 	}
 	if entries, _ := os.ReadDir(cache); len(entries) != 0 {
 		t.Fatalf("tiktoken downloaded into its cache: %v", entries)

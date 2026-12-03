@@ -1,4 +1,4 @@
-package app
+package claude
 
 import (
 	"encoding/json"
@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/alfaXphoori/AgentTrack/internal/linereader"
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
 	"github.com/gofrs/flock"
 )
 
@@ -29,7 +31,7 @@ func claudeSessionID(path string) string {
 }
 
 func getClaudeLoggedCount(stateDir, sessionID string) int {
-	n, _ := readLoggedCount(filepath.Join(stateDir, sessionID+".logged"))
+	n, _ := watch.ReadLoggedCount(filepath.Join(stateDir, sessionID+".logged"))
 	return n
 }
 
@@ -37,39 +39,25 @@ func saveClaudeLoggedCount(stateDir, sessionID string, count int) {
 	os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", count)), paths.PrivateFilePerm)
 }
 
-// readLoggedCount reads a pre-v2 "<session>.logged" turn count.
-func readLoggedCount(path string) (int, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, false
-	}
-	var n int
-	if _, err := fmt.Sscanf(string(data), "%d", &n); err != nil {
-		return 0, false
-	}
-	return n, true
-}
-
-func claudeSource() appendSource {
+// Source returns the watch.Source for claude session files.
+func Source(env watch.Env) watch.Source {
 	legacyDir := paths.WatcherStateDir(claudeLegacyStateName)
-	return appendSource{
+	return watch.Source{
 		Tool:      "claude",
 		IdleAfter: 2 * time.Minute,
-		Parse: func(f *os.File, from int64, _ json.RawMessage) (parsed, error) {
-			turns, end, err := parseClaudeTurns(f, from, claudeSessionID(f.Name()))
-			return parsed{Turns: turns, End: end}, err
+		Parse: func(f *os.File, from int64, _ json.RawMessage) (watch.Parsed, error) {
+			turns, end, err := parseClaudeTurns(f, from, claudeSessionID(f.Name()), env.EstimateTokens)
+			return watch.Parsed{Turns: turns, End: end}, err
 		},
 		LegacyCount: func(path string) (int, bool) {
-			return readLoggedCount(filepath.Join(legacyDir, claudeSessionID(path)+".logged"))
+			return watch.ReadLoggedCount(filepath.Join(legacyDir, claudeSessionID(path)+".logged"))
 		},
 		SaveLegacyCount: func(path string, n int) {
 			saveClaudeLoggedCount(legacyDir, claudeSessionID(path), n)
 		},
-		Log: logClaudeTurn,
+		Log: env.LogTurn("Claude CLI"),
 	}
 }
-
-var logClaudeTurn = logAutoTurn("Claude CLI")
 
 // claudeUsage sums the usage of a turn's API calls. input excludes cached
 // input, which the API reports separately as cache reads and writes.
@@ -89,18 +77,18 @@ func (u claudeUsage) add(m map[string]interface{}) claudeUsage {
 // parseClaudeTurns reads a Claude transcript from offset from. It returns the
 // turns that start at or after from, and the offset after the last complete
 // line read.
-func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, int64, error) {
+func parseClaudeTurns(f *os.File, from int64, sessionID string, est func(string) int) ([]watch.Turn, int64, error) {
 	if _, err := f.Seek(from, 0); err != nil {
 		return nil, from, err
 	}
 	lr := linereader.New(f, from, 0)
 
-	var turns []sourceTurn
+	var turns []watch.Turn
 	var (
 		hasQuestion bool
 		question    string
 		answer      []string
-		model       string
+		modelName   string
 		usage       claudeUsage
 		calls       map[string]bool // API calls already summed (by message id)
 		finished    bool
@@ -118,17 +106,17 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 		}
 		hasContent := len(answer) > 0 || usage.output > 0
 		full := strings.Join(answer, "\n")
-		summary := clipUTF8(full, 100)
-		if model == "" {
-			model = "claude-cli"
+		summary := watch.ClipUTF8(full, 100)
+		if modelName == "" {
+			modelName = "claude-cli"
 		}
-		entry := LogEntry{
+		entry := model.LogEntry{
 			Timestamp: ts,
 			Category:  "AutoLog",
 			Question:  question,
 			Answer:    summary,
 			Workspace: cwd,
-			Model:     model,
+			Model:     modelName,
 			Duration:  durationMs / 1000,
 			SessionID: sessionID,
 			GitBranch: branch,
@@ -142,11 +130,11 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 			entry.CacheTokens = usage.cacheRead
 			entry.CacheWriteTokens = usage.cacheWrite
 		} else {
-			entry.TokensIn = estimateTokens(question)
-			entry.TokensOut = estimateTokens(full)
+			entry.TokensIn = est(question)
+			entry.TokensOut = est(full)
 			entry.IsEstimated = true
 		}
-		turns = append(turns, sourceTurn{
+		turns = append(turns, watch.Turn{
 			ID:     id,
 			Start:  start,
 			Done:   finished || superseded,
@@ -179,7 +167,7 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 			hasQuestion = true
 			question = content
 			answer = nil
-			model = ""
+			modelName = ""
 			usage, calls = claudeUsage{}, map[string]bool{}
 			finished, durationMs = false, 0
 			ts, _ = event["timestamp"].(string)
@@ -196,7 +184,7 @@ func parseClaudeTurns(f *os.File, from int64, sessionID string) ([]sourceTurn, i
 				continue
 			}
 			if m, ok := msg["model"].(string); ok && m != "" {
-				model = m
+				modelName = m
 			}
 			// Claude Code writes one record per content block of an API
 			// call, each repeating that call's usage: count a call once.
@@ -244,19 +232,21 @@ func claudeSessionFiles(home string) []string {
 	return matches
 }
 
-// primeClaude marks existing Claude history as handled. Sessions touched in
+// Prime marks existing Claude history as handled. Sessions touched in
 // the last two minutes are left to the watcher, which logs them normally.
-func primeClaude(home string, all bool) {
-	src := claudeSource()
+func Prime(env watch.Env, home string, all bool) {
+	src := Source(env)
 	for _, f := range claudeSessionFiles(home) {
 		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) < src.IdleAfter {
 			continue
 		}
-		src.primeHistory(f, all)
+		src.PrimeHistory(f, all)
 	}
 }
 
-func watchClaude() {
+// Watch follows claude session files until the process ends; it returns at
+// once when another watcher holds the lock.
+func Watch(env watch.Env) {
 	lockPath := filepath.Join(paths.AppDir(), "claude_cli_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
@@ -267,10 +257,10 @@ func watchClaude() {
 
 	fmt.Println("🔍 Starting Claude CLI Watcher...")
 	homeDir, _ := os.UserHomeDir()
-	src := claudeSource()
+	src := Source(env)
 	for {
 		for _, f := range claudeSessionFiles(homeDir) {
-			src.process(f)
+			src.Process(f)
 		}
 		time.Sleep(5 * time.Second)
 	}

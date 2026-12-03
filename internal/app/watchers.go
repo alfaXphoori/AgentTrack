@@ -1,110 +1,35 @@
 package app
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
-	"sort"
-	"strings"
-	"time"
 
-	"github.com/alfaXphoori/AgentTrack/internal/linereader"
+	"github.com/alfaXphoori/AgentTrack/internal/pricing"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/claude"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/codex"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/copilot"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/copilotcli"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/gemini"
 )
 
-var watcherStartTime = time.Now()
-
-// ---------------------------------------------------------------------------
-// Gemini Detect Model
-// ---------------------------------------------------------------------------
-
-func findGeminiModel(v interface{}) string {
-	if dict, ok := v.(map[string]interface{}); ok {
-		for k, val := range dict {
-			if k == "model" {
-				if s, ok := val.(string); ok && strings.Contains(strings.ToLower(s), "gemini") {
-					return s
-				}
-			}
-			if m := findGeminiModel(val); m != "" {
-				return m
-			}
-		}
-	} else if list, ok := v.([]interface{}); ok {
-		for _, item := range list {
-			if m := findGeminiModel(item); m != "" {
-				return m
-			}
-		}
+// watchEnv gives the watchers the log, pricing and token counting.
+func watchEnv() watch.Env {
+	return watch.Env{
+		Write:          addWatcherLog,
+		EstimateTokens: estimateTokens,
+		Logs:           getLogsFromAllFiles,
 	}
-	return ""
 }
 
-func runDetectGeminiModel(cwd, homeDir string) string {
-	tmpBase := filepath.Join(homeDir, ".gemini", "tmp")
-
-	dirs, _ := os.ReadDir(tmpBase)
-	targetDir := ""
-	for _, d := range dirs {
-		if !d.IsDir() {
-			continue
-		}
-		pr := filepath.Join(tmpBase, d.Name(), ".project_root")
-		if data, err := os.ReadFile(pr); err == nil {
-			if strings.EqualFold(strings.TrimSpace(string(data)), cwd) {
-				targetDir = filepath.Join(tmpBase, d.Name())
-				break
-			}
-		}
+// addWatcherLog prices and writes one entry a watcher read from a transcript.
+func addWatcherLog(entry LogEntry) {
+	entry.FromWatcher = true
+	// A long-running watcher prices each entry with the prices saved now.
+	if cost, ok := pricing.LogCost(readConfig(), entry); ok {
+		entry.Cost = cost
 	}
-
-	if targetDir == "" {
-		return ""
-	}
-
-	sessions, _ := filepath.Glob(filepath.Join(targetDir, "chats", "session-*.jsonl"))
-	sort.Slice(sessions, func(i, j int) bool {
-		fi, _ := os.Stat(sessions[i])
-		fj, _ := os.Stat(sessions[j])
-		if fi != nil && fj != nil {
-			return fi.ModTime().Before(fj.ModTime())
-		}
-		return sessions[i] < sessions[j]
-	})
-
-	for i := len(sessions) - 1; i >= 0; i-- {
-		file, err := os.Open(sessions[i])
-		if err != nil {
-			continue
-		}
-		lr := linereader.New(file, 0, 0)
-		var model string
-		for line := range lr.Lines(file.Name()) {
-			var data interface{}
-			if err := json.Unmarshal(line, &data); err == nil {
-				if m := findGeminiModel(data); m != "" {
-					model = m
-				}
-			}
-		}
-		file.Close()
-		if model != "" {
-			return model
-		}
-	}
-	return ""
-}
-
-func detectGeminiModel() {
-	cwd, _ := os.Getwd()
-	homeDir, _ := os.UserHomeDir()
-
-	model := runDetectGeminiModel(cwd, homeDir)
-	if model != "" {
-		fmt.Println(model)
-		os.Exit(0)
-	}
-	os.Exit(1)
+	addLog(entry)
 }
 
 // ---------------------------------------------------------------------------
@@ -123,11 +48,12 @@ func PrimeWatchers(all bool) {
 		return
 	}
 
-	primeGemini(home, all) // Gemini CLI and Antigravity
-	primeCopilot(home, all)
-	primeCopilotCLI(home, all)
-	primeClaude(home, all)
-	primeCodex(home, all)
+	env := watchEnv()
+	gemini.Prime(env, home, all) // Gemini CLI and Antigravity
+	copilot.Prime(env, home, all)
+	copilotcli.Prime(env, home, all)
+	claude.Prime(env, home, all)
+	codex.Prime(env, home, all)
 
 	if all {
 		fmt.Println("✅ All watcher states primed (ignoring existing history).")

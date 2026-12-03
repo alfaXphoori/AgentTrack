@@ -1,4 +1,4 @@
-package app
+package copilot
 
 import (
 	"encoding/json"
@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/alfaXphoori/AgentTrack/internal/linereader"
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
 	"github.com/gofrs/flock"
 )
 
@@ -202,22 +204,22 @@ func copilotRequestComplete(req map[string]interface{}) bool {
 // from on. Every request counted in the pre-v2 watcher's number, so all are
 // Legacy. A request is Done once VS Code marked it complete or a later request
 // exists; it is Ready (loggable after idle) once it has response text.
-func parseCopilotTurns(f *os.File, from int64) (parsed, error) {
+func parseCopilotTurns(f *os.File, from int64, est func(string) int) (watch.Parsed, error) {
 	sessionID, requests, err := copilotSession(f)
 	if err != nil {
-		return parsed{}, err
+		return watch.Parsed{}, err
 	}
 	workspace := copilotWorkspace(f.Name())
-	var turns []sourceTurn
+	var turns []watch.Turn
 	for i := int(max(from, 0)); i < len(requests); i++ {
 		req := requests[i]
 		prompt := ""
 		if msg, ok := req["message"].(map[string]interface{}); ok {
 			prompt, _ = msg["text"].(string)
 		}
-		model := "vscode-copilot"
+		modelName := "vscode-copilot"
 		if m, ok := req["modelId"].(string); ok && m != "" {
-			model = m
+			modelName = m
 		}
 		answer := ""
 		if resp, ok := req["response"].([]interface{}); ok {
@@ -227,27 +229,27 @@ func parseCopilotTurns(f *os.File, from int64) (parsed, error) {
 		if id == "" {
 			id = fmt.Sprintf("#%d", i)
 		}
-		summary := clipUTF8(answer, 100)
+		summary := watch.ClipUTF8(answer, 100)
 		var ts string
 		if ms, ok := req["timestamp"].(float64); ok && ms > 0 {
 			ts = time.UnixMilli(int64(ms)).UTC().Format(time.RFC3339Nano)
 		}
-		turns = append(turns, sourceTurn{
+		turns = append(turns, watch.Turn{
 			ID:     id,
 			Start:  int64(i),
 			Done:   copilotRequestComplete(req) || i < len(requests)-1,
 			Ready:  answer != "",
 			Skip:   prompt == "",
 			Legacy: true,
-			Entry: LogEntry{
+			Entry: model.LogEntry{
 				Timestamp:   ts,
 				Category:    "AutoLog",
 				Question:    prompt,
 				Answer:      summary,
 				Workspace:   workspace,
-				Model:       model,
-				TokensIn:    estimateTokens(prompt),
-				TokensOut:   estimateTokens(summary),
+				Model:       modelName,
+				TokensIn:    est(prompt),
+				TokensOut:   est(summary),
 				IsEstimated: true,
 				SessionID:   sessionID,
 				SourceID:    "vscode-copilot:" + sessionID + ":" + id,
@@ -256,7 +258,7 @@ func parseCopilotTurns(f *os.File, from int64) (parsed, error) {
 			},
 		})
 	}
-	return parsed{Turns: turns, End: int64(len(requests))}, nil
+	return watch.Parsed{Turns: turns, End: int64(len(requests))}, nil
 }
 
 // copilotWorkspace returns the folder a chat session belongs to, from the
@@ -315,39 +317,36 @@ func copilotSessionIDOf(path string) string {
 	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
 }
 
-func copilotSource() appendSource {
+// Source returns the watch.Source for copilot session files.
+func Source(env watch.Env) watch.Source {
 	legacyDir := paths.WatcherStateDir(copilotLegacyStateName)
-	return appendSource{
+	return watch.Source{
 		Tool:      "vscode-copilot",
 		IdleAfter: copilotIdleAfter,
-		Parse: func(f *os.File, from int64, _ json.RawMessage) (parsed, error) {
-			return parseCopilotTurns(f, from)
+		Parse: func(f *os.File, from int64, _ json.RawMessage) (watch.Parsed, error) {
+			return parseCopilotTurns(f, from, env.EstimateTokens)
 		},
 		LegacyCount: func(path string) (int, bool) {
-			return readLoggedCount(filepath.Join(legacyDir, copilotSessionIDOf(path)+".logged"))
+			return watch.ReadLoggedCount(filepath.Join(legacyDir, copilotSessionIDOf(path)+".logged"))
 		},
 		SaveLegacyCount: func(path string, n int) {
-			saveLoggedCount(legacyDir, copilotSessionIDOf(path), n)
+			watch.SaveLoggedCount(legacyDir, copilotSessionIDOf(path), n)
 		},
-		Log: logAutoTurn("VS Code Copilot"),
+		Log: env.LogTurn("VS Code Copilot"),
 	}
 }
 
-// saveLoggedCount writes a pre-v2 <session>.logged count.
-func saveLoggedCount(stateDir, sessionID string, n int) {
-	_ = os.MkdirAll(stateDir, paths.PrivateDirPerm)
-	_ = os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", n)), paths.PrivateFilePerm)
-}
-
-// primeCopilot marks existing VS Code chat history as handled.
-func primeCopilot(home string, all bool) {
-	src := copilotSource()
+// Prime marks existing VS Code chat history as handled.
+func Prime(env watch.Env, home string, all bool) {
+	src := Source(env)
 	for _, f := range copilotSessionFiles(home) {
-		src.primeHistory(f, all)
+		src.PrimeHistory(f, all)
 	}
 }
 
-func watchCopilot() {
+// Watch follows copilot session files until the process ends; it returns at
+// once when another watcher holds the lock.
+func Watch(env watch.Env) {
 	lockPath := filepath.Join(paths.AppDir(), "copilot_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
@@ -358,10 +357,10 @@ func watchCopilot() {
 
 	fmt.Println("🔍 Starting VS Code Copilot Watcher (Go Native)...")
 	homeDir, _ := os.UserHomeDir()
-	src := copilotSource()
+	src := Source(env)
 	for {
 		for _, f := range copilotSessionFiles(homeDir) {
-			src.process(f)
+			src.Process(f)
 		}
 		time.Sleep(5 * time.Second)
 	}

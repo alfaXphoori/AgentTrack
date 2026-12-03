@@ -1,4 +1,4 @@
-package app
+package aider
 
 import (
 	"crypto/sha256"
@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/alfaXphoori/AgentTrack/internal/linereader"
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
 	"github.com/gofrs/flock"
 )
 
@@ -61,23 +63,23 @@ func aiderUserLine(line string) bool {
 	return strings.HasPrefix(line, aiderUserPrefix) && strings.HasSuffix(line, "  ")
 }
 
-func parseAiderTurns(f *os.File, from int64, carry json.RawMessage, workspace string) (parsed, error) {
+func parseAiderTurns(f *os.File, from int64, carry json.RawMessage, workspace string, est func(string) int) (watch.Parsed, error) {
 	var c aiderCarry
 	if len(carry) > 0 {
 		_ = json.Unmarshal(carry, &c)
 	}
 	if _, err := f.Seek(from, 0); err != nil {
-		return parsed{}, err
+		return watch.Parsed{}, err
 	}
 	lr := linereader.New(f, from, 0)
-	model := c.Model
+	modelName := c.Model
 	snapshot := func() json.RawMessage {
-		b, _ := json.Marshal(aiderCarry{Model: model})
+		b, _ := json.Marshal(aiderCarry{Model: modelName})
 		return b
 	}
 	fileID := aiderFileID(f.Name())
 
-	var turns []sourceTurn
+	var turns []watch.Turn
 	var (
 		inTurn     bool
 		inQuestion bool // still inside the "####" block
@@ -101,26 +103,26 @@ func parseAiderTurns(f *os.File, from int64, carry json.RawMessage, workspace st
 		if i := strings.IndexByte(summary, '\n'); i >= 0 {
 			summary = strings.TrimSpace(summary[:i])
 		}
-		summary = clipUTF8(summary, 150)
+		summary = watch.ClipUTF8(summary, 150)
 		m := turnModel
 		if m == "" {
 			m = "aider"
 		}
 		id := fmt.Sprintf("@%d", start)
-		turns = append(turns, sourceTurn{
+		turns = append(turns, watch.Turn{
 			ID:    id,
 			Start: start,
 			Done:  superseded,
 			Ready: a != "",
 			Skip:  q == "" || a == "",
 			Carry: startCarry,
-			Entry: LogEntry{
+			Entry: model.LogEntry{
 				Category:    "AutoLog",
 				Question:    q,
 				Answer:      summary,
 				Model:       m,
-				TokensIn:    estimateTokens(q),
-				TokensOut:   estimateTokens(a),
+				TokensIn:    est(q),
+				TokensOut:   est(a),
 				IsEstimated: true,
 				Workspace:   workspace,
 				SourceID:    "aider:" + fileID + ":" + id,
@@ -145,14 +147,14 @@ func parseAiderTurns(f *os.File, from int64, carry json.RawMessage, workspace st
 				startCarry = snapshot()
 				inTurn, inQuestion = true, true
 				question, answer = nil, nil
-				turnModel = model
+				turnModel = modelName
 				start = lineStart
 			}
 			question = append(question, strings.TrimSuffix(strings.TrimPrefix(line, aiderUserPrefix), "  "))
 		case strings.HasPrefix(line, "> ") || line == ">":
 			inQuestion = false
 			if m := aiderModelRe.FindStringSubmatch(line); m != nil {
-				model = m[1]
+				modelName = m[1]
 				if inTurn {
 					turnModel = m[1]
 				}
@@ -172,24 +174,25 @@ func parseAiderTurns(f *os.File, from int64, carry json.RawMessage, workspace st
 		}
 	}
 	closeTurn(false)
-	return parsed{Turns: turns, End: lr.Offset(), Carry: snapshot()}, lr.Err()
+	return watch.Parsed{Turns: turns, End: lr.Offset(), Carry: snapshot()}, lr.Err()
 }
 
-func aiderSource() appendSource {
-	return appendSource{
+// Source returns the watch.Source for aider session files.
+func Source(env watch.Env) watch.Source {
+	return watch.Source{
 		Tool:      "aider",
 		IdleAfter: aiderIdleAfter,
-		Parse: func(f *os.File, from int64, carry json.RawMessage) (parsed, error) {
-			return parseAiderTurns(f, from, carry, filepath.Dir(f.Name()))
+		Parse: func(f *os.File, from int64, carry json.RawMessage) (watch.Parsed, error) {
+			return parseAiderTurns(f, from, carry, filepath.Dir(f.Name()), env.EstimateTokens)
 		},
-		Log:             logAutoTurn("Aider"),
+		Log:             env.LogTurn("Aider"),
 		PrimeFirstSight: true,
 	}
 }
 
 // aiderWorkspaces lists the projects whose history file to watch: every
 // workspace seen in the log, plus the current directory.
-func aiderWorkspaces() []string {
+func aiderWorkspaces(env watch.Env) []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(ws string) {
@@ -198,7 +201,7 @@ func aiderWorkspaces() []string {
 			out = append(out, ws)
 		}
 	}
-	for _, l := range getLogsFromAllFiles() {
+	for _, l := range env.Logs() {
 		add(l.Workspace)
 	}
 	cwd, _ := os.Getwd()
@@ -206,7 +209,9 @@ func aiderWorkspaces() []string {
 	return out
 }
 
-func watchAider() {
+// Watch follows aider session files until the process ends; it returns at
+// once when another watcher holds the lock.
+func Watch(env watch.Env) {
 	lockPath := filepath.Join(paths.AppDir(), "aider_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
@@ -216,12 +221,12 @@ func watchAider() {
 	defer fileLock.Unlock()
 
 	fmt.Println("🔍 Starting Aider Watcher (Go Native)...")
-	src := aiderSource()
+	src := Source(env)
 	for {
-		for _, ws := range aiderWorkspaces() {
+		for _, ws := range aiderWorkspaces(env) {
 			historyFile := filepath.Join(ws, aiderHistoryName)
 			if _, err := os.Stat(historyFile); err == nil {
-				src.process(historyFile)
+				src.Process(historyFile)
 			}
 		}
 		time.Sleep(5 * time.Second)

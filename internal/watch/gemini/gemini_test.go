@@ -1,4 +1,4 @@
-package app
+package gemini
 
 import (
 	"fmt"
@@ -8,21 +8,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
+	"github.com/alfaXphoori/AgentTrack/internal/watch/watchtest"
 )
 
 type geminiRun struct {
 	t      *testing.T
 	home   string
 	path   string
-	src    appendSource
-	logged []LogEntry
+	src    watch.Source
+	logged []model.LogEntry
 }
 
 func newGeminiRun(t *testing.T, antigravity bool) *geminiRun {
 	t.Helper()
-	home := isolateHome(t)
-	loadConfig()
+	home := watchtest.IsolateHome(t)
 	startWatcherAnHourAgo(t)
 	t.Setenv("ATRACK_AGY_HOOK_LOG", filepath.Join(home, "capture.jsonl"))
 
@@ -38,8 +40,8 @@ func newGeminiRun(t *testing.T, antigravity bool) *geminiRun {
 		t.Fatal(err)
 	}
 	r := &geminiRun{t: t, home: home, path: filepath.Join(dir, name)}
-	r.src = geminiSource()
-	r.src.Log = func(e LogEntry) { r.logged = append(r.logged, e) }
+	r.src = Source(watchtest.Env(t))
+	r.src.Log = func(e model.LogEntry) { r.logged = append(r.logged, e) }
 	return r
 }
 
@@ -95,20 +97,20 @@ func geminiFixture() []string {
 func TestGeminiWatcherIncrementalMatchesWholeFile(t *testing.T) {
 	whole := newGeminiRun(t, false)
 	whole.add(geminiFixture()...)
-	whole.src.process(whole.path)
+	whole.src.Process(whole.path)
 	whole.idle()
-	whole.src.process(whole.path)
+	whole.src.Process(whole.path)
 
 	inc := newGeminiRun(t, false)
 	for _, l := range geminiFixture() {
 		inc.add(l)
-		inc.src.process(inc.path)
+		inc.src.Process(inc.path)
 	}
 	if len(inc.logged) != 1 {
 		t.Fatalf("before idle logged %d turns, want 1 (last turn still open)", len(inc.logged))
 	}
 	inc.idle()
-	inc.src.process(inc.path)
+	inc.src.Process(inc.path)
 
 	want := strings.Join([]string{
 		"list files|Here are the files|gemini-2.5-pro|sess-9|[ls]|2.50|gemini:session-2026-12-01T10-00-abc.jsonl:m1",
@@ -132,10 +134,10 @@ func TestGeminiWatcherIncrementalMatchesWholeFile(t *testing.T) {
 func TestGeminiWatcherWaitsForWholeAnswer(t *testing.T) {
 	r := newGeminiRun(t, false)
 	r.add(gUser("u1", "", "q"), gModel("a1", "", "m", "part one"))
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	r.add(gModel("a2", "", "m", "part two"))
 	r.idle()
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	if len(r.logged) != 1 || r.logged[0].TokensOut != max(1, len("part one\npart two")/4) {
 		t.Fatalf("logged %+v, want one turn covering both replies", r.logged)
 	}
@@ -150,11 +152,11 @@ func TestGeminiWatcherMigratesLegacyCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.idle()
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	if len(r.logged) != 1 || r.logged[0].Question != "third" {
 		t.Fatalf("logged %q, want only the third turn", r.summary())
 	}
-	if n, _ := readLoggedCount(filepath.Join(stateDir, filepath.Base(r.path)+".logged")); n != 3 {
+	if n, _ := watch.ReadLoggedCount(filepath.Join(stateDir, filepath.Base(r.path)+".logged")); n != 3 {
 		t.Fatalf("legacy count = %d, want 3", n)
 	}
 }
@@ -172,7 +174,7 @@ func TestAntigravityModelChangeAndPromptUnwrap(t *testing.T) {
 		`{"source":"MODEL","content":"two"}`,
 	)
 	r.idle()
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	var got []string
 	for _, e := range r.logged {
 		got = append(got, e.Question+"@"+e.Model)
@@ -189,12 +191,12 @@ func TestPrimeGeminiSetsHookBaseline(t *testing.T) {
 	capture := filepath.Join(r.home, "capture.jsonl")
 	r.add(`{"source":"USER_EXPLICIT","content":"old"}`, `{"source":"MODEL","content":"old answer"}`)
 	writeHookLog(t, capture, hookLine("uuid-1", 1000, 100, 0, 0))
-	primeGemini(r.home, true)
+	Prime(watchtest.Env(t), r.home, true)
 
 	r.add(`{"source":"USER_EXPLICIT","content":"new"}`, `{"source":"MODEL","content":"new answer"}`)
 	writeHookLog(t, capture, hookLine("uuid-1", 1000, 100, 0, 0), hookLine("uuid-1", 30, 3, 0, 0))
 	r.idle()
-	r.src.process(r.path)
+	r.src.Process(r.path)
 	if len(r.logged) != 1 || r.logged[0].Question != "new" || r.logged[0].TokensIn != 30 || r.logged[0].TokensOut != 3 || r.logged[0].IsEstimated {
 		t.Fatalf("logged %+v, want only 'new' with billed 30/3", r.logged)
 	}

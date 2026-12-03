@@ -1,4 +1,4 @@
-package app
+package codex
 
 import (
 	"encoding/json"
@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/alfaXphoori/AgentTrack/internal/linereader"
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
 	"github.com/gofrs/flock"
 )
 
@@ -67,7 +69,7 @@ func codexSessionID(path string) string {
 }
 
 func getCodexLoggedCount(stateDir, sessionID string) int {
-	n, _ := readLoggedCount(filepath.Join(stateDir, sessionID+".logged"))
+	n, _ := watch.ReadLoggedCount(filepath.Join(stateDir, sessionID+".logged"))
 	return n
 }
 
@@ -75,46 +77,45 @@ func saveCodexLoggedCount(stateDir, sessionID string, count int) {
 	_ = os.WriteFile(filepath.Join(stateDir, sessionID+".logged"), []byte(fmt.Sprintf("%d", count)), paths.PrivateFilePerm)
 }
 
-func codexSource() appendSource {
+// Source returns the watch.Source for codex session files.
+func Source(env watch.Env) watch.Source {
 	legacyDir := paths.WatcherStateDir(codexLegacyStateName)
-	return appendSource{
+	return watch.Source{
 		Tool:      "codex",
 		IdleAfter: 2 * time.Minute,
-		Parse: func(f *os.File, from int64, carry json.RawMessage) (parsed, error) {
-			return parseCodexTurns(f, from, carry, codexSessionID(f.Name()))
+		Parse: func(f *os.File, from int64, carry json.RawMessage) (watch.Parsed, error) {
+			return parseCodexTurns(f, from, carry, codexSessionID(f.Name()), env.EstimateTokens)
 		},
 		LegacyCount: func(path string) (int, bool) {
-			return readLoggedCount(filepath.Join(legacyDir, codexSessionID(path)+".logged"))
+			return watch.ReadLoggedCount(filepath.Join(legacyDir, codexSessionID(path)+".logged"))
 		},
 		SaveLegacyCount: func(path string, n int) {
 			saveCodexLoggedCount(legacyDir, codexSessionID(path), n)
 		},
-		Log: logCodexTurn,
+		Log: env.LogTurn("Codex CLI"),
 	}
 }
 
-var logCodexTurn = logAutoTurn("Codex CLI")
-
 // parseCodexTurns reads a rollout from offset from, with the parser state
 // carry that the lines before from established (nil at offset 0).
-func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID string) (parsed, error) {
+func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID string, est func(string) int) (watch.Parsed, error) {
 	var c codexCarry
 	if len(carry) > 0 {
 		_ = json.Unmarshal(carry, &c)
 	}
 	if _, err := f.Seek(from, 0); err != nil {
-		return parsed{}, err
+		return watch.Parsed{}, err
 	}
 	lr := linereader.New(f, from, 0)
 
 	sessionTotal := codexUsage{c.Input, c.Cached, c.Output}
-	model, cwd, branch := c.Model, c.Cwd, c.Branch
+	modelName, cwd, branch := c.Model, c.Cwd, c.Branch
 	snapshot := func() json.RawMessage {
-		b, _ := json.Marshal(codexCarry{sessionTotal.input, sessionTotal.cached, sessionTotal.output, model, cwd, branch})
+		b, _ := json.Marshal(codexCarry{sessionTotal.input, sessionTotal.cached, sessionTotal.output, modelName, cwd, branch})
 		return b
 	}
 
-	var turns []sourceTurn
+	var turns []watch.Turn
 	var (
 		hasQuestion bool
 		question    string
@@ -142,13 +143,13 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 		hasContent := len(answer) > 0 || hasUsage || (sawTokenCount && sessionTotal.output > 0)
 
 		summary := strings.Join(answer, "\n")
-		summary = clipUTF8(summary, 100)
+		summary = watch.ClipUTF8(summary, 100)
 		m := turnModel
 		if m == "" {
 			m = "codex-cli"
 		}
 		id := fmt.Sprintf("@%d", start)
-		entry := LogEntry{
+		entry := model.LogEntry{
 			Timestamp: ts,
 			Category:  "AutoLog",
 			Question:  question,
@@ -168,10 +169,10 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 			entry.CacheTokens = usage.cached
 			entry.TokensOut = usage.output
 		} else {
-			entry.TokensIn = estimateTokens(question)
+			entry.TokensIn = est(question)
 			entry.IsEstimated = true
 		}
-		turns = append(turns, sourceTurn{
+		turns = append(turns, watch.Turn{
 			ID:     id,
 			Start:  start,
 			Done:   finished || superseded,
@@ -212,7 +213,7 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 			// arrives after task_complete belongs to the next turn, not to
 			// the turn that just finished.
 			if m, ok := payload["model"].(string); ok && m != "" {
-				model = m
+				modelName = m
 				if hasQuestion && !finished {
 					turnModel = m
 				}
@@ -224,7 +225,7 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 				startCarry = snapshot()
 				question, _ = payload["message"].(string)
 				answer = nil
-				turnModel = model
+				turnModel = modelName
 				turnCwd = cwd
 				ts, _ = event["timestamp"].(string)
 				turnStart = sessionTotal
@@ -247,7 +248,7 @@ func parseCodexTurns(f *os.File, from int64, carry json.RawMessage, sessionID st
 		}
 	}
 	closeTurn(false)
-	return parsed{Turns: turns, End: lr.Offset(), Carry: snapshot()}, lr.Err()
+	return watch.Parsed{Turns: turns, End: lr.Offset(), Carry: snapshot()}, lr.Err()
 }
 
 func codexSessionFiles(home string) []string {
@@ -255,19 +256,21 @@ func codexSessionFiles(home string) []string {
 	return matches
 }
 
-// primeCodex marks existing Codex history as handled. Sessions touched in the
+// Prime marks existing Codex history as handled. Sessions touched in the
 // last two minutes are left to the watcher, which logs them normally.
-func primeCodex(home string, all bool) {
-	src := codexSource()
+func Prime(env watch.Env, home string, all bool) {
+	src := Source(env)
 	for _, f := range codexSessionFiles(home) {
 		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) < src.IdleAfter {
 			continue
 		}
-		src.primeHistory(f, all)
+		src.PrimeHistory(f, all)
 	}
 }
 
-func watchCodex() {
+// Watch follows codex session files until the process ends; it returns at
+// once when another watcher holds the lock.
+func Watch(env watch.Env) {
 	lockPath := filepath.Join(paths.AppDir(), "codex_cli_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
@@ -278,10 +281,10 @@ func watchCodex() {
 
 	fmt.Println("🔍 Starting Codex CLI Watcher...")
 	homeDir, _ := os.UserHomeDir()
-	src := codexSource()
+	src := Source(env)
 	for {
 		for _, f := range codexSessionFiles(homeDir) {
-			src.process(f)
+			src.Process(f)
 		}
 		time.Sleep(5 * time.Second)
 	}

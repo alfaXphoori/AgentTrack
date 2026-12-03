@@ -1,4 +1,4 @@
-package app
+package gemini
 
 import (
 	"fmt"
@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/alfaXphoori/AgentTrack/internal/watch/watchtest"
 )
 
 // hookLine is one statusLine capture record as agy feeds the hook.
@@ -130,8 +132,7 @@ func TestTakeAgyHookDeltaUpgradesSummedBaseline(t *testing.T) {
 // End to end: the session's logged tokens must sum to the hook total instead
 // of every turn carrying the whole session total.
 func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
-	home := isolateHome(t)
-	loadConfig()
+	home := watchtest.IsolateHome(t)
 	startWatcherAnHourAgo(t)
 	log := filepath.Join(home, "capture.jsonl")
 	t.Setenv("ATRACK_AGY_HOOK_LOG", log)
@@ -142,7 +143,7 @@ func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcript := filepath.Join(logsDir, "transcript.jsonl")
-	src := geminiSource()
+	src := Source(watchtest.Env(t))
 	idle := func() {
 		old := time.Now().Add(-time.Minute)
 		os.Chtimes(transcript, old, old)
@@ -158,7 +159,7 @@ func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
 	}
 	writeHookLog(t, log, hookLine(uuid, 100, 10, 0, 0), hookLine(uuid, 200, 20, 0, 0))
 	idle()
-	src.process(transcript)
+	src.Process(transcript)
 
 	// Pass 2: one more turn, hook grows by 50/5.
 	f, _ := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0644)
@@ -166,9 +167,9 @@ func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
 	f.Close()
 	writeHookLog(t, log, hookLine(uuid, 100, 10, 0, 0), hookLine(uuid, 200, 20, 0, 0), hookLine(uuid, 50, 5, 0, 0))
 	idle()
-	src.process(transcript)
+	src.Process(transcript)
 
-	logs := getLogsFromAllFiles()
+	logs := watchtest.Logs()
 	if len(logs) != 3 {
 		t.Fatalf("got %d entries, want 3", len(logs))
 	}
@@ -188,8 +189,7 @@ func TestProcessAntigravitySessionDoesNotRepeatSessionTotal(t *testing.T) {
 // Without hook data, Gemini/Antigravity tokens are len/4 estimates and must
 // be flagged as such.
 func TestProcessGeminiSessionFlagsEstimatedTokens(t *testing.T) {
-	home := isolateHome(t)
-	loadConfig()
+	home := watchtest.IsolateHome(t)
 	startWatcherAnHourAgo(t)
 	t.Setenv("ATRACK_AGY_HOOK_LOG", filepath.Join(home, "no-capture.jsonl"))
 
@@ -204,9 +204,9 @@ func TestProcessGeminiSessionFlagsEstimatedTokens(t *testing.T) {
 	}
 	old := time.Now().Add(-time.Minute)
 	os.Chtimes(transcript, old, old)
-	geminiSource().process(transcript)
+	Source(watchtest.Env(t)).Process(transcript)
 
-	logs := getLogsFromAllFiles()
+	logs := watchtest.Logs()
 	if len(logs) != 1 || !logs[0].IsEstimated {
 		t.Fatalf("entries = %+v, want one entry flagged is_estimated", logs)
 	}
@@ -216,7 +216,5 @@ func TestProcessGeminiSessionFlagsEstimatedTokens(t *testing.T) {
 // the watcher started, even once their mtime is moved into the past.
 func startWatcherAnHourAgo(t *testing.T) {
 	t.Helper()
-	prev := watcherStartTime
-	watcherStartTime = time.Now().Add(-time.Hour)
-	t.Cleanup(func() { watcherStartTime = prev })
+	watchtest.StartedAnHourAgo(t)
 }

@@ -1,4 +1,4 @@
-package app
+package copilotcli
 
 import (
 	"encoding/json"
@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/alfaXphoori/AgentTrack/internal/linereader"
+	"github.com/alfaXphoori/AgentTrack/internal/model"
 	"github.com/alfaXphoori/AgentTrack/internal/paths"
+	"github.com/alfaXphoori/AgentTrack/internal/watch"
 	"github.com/gofrs/flock"
 )
 
@@ -80,7 +82,7 @@ type copilotCLICarry struct {
 // carry that the lines before it established. The answer is the last
 // non-empty assistant message of the turn; the pre-v2 watcher counted a turn
 // when it had a question and such an answer, finished or not.
-func parseCopilotCLITurns(f *os.File, from int64, carry json.RawMessage, sessionID string) (parsed, error) {
+func parseCopilotCLITurns(f *os.File, from int64, carry json.RawMessage, sessionID string, est func(string) int) (watch.Parsed, error) {
 	var c copilotCLICarry
 	if len(carry) > 0 {
 		_ = json.Unmarshal(carry, &c)
@@ -90,11 +92,11 @@ func parseCopilotCLITurns(f *os.File, from int64, carry json.RawMessage, session
 		return b
 	}
 	if _, err := f.Seek(from, 0); err != nil {
-		return parsed{}, err
+		return watch.Parsed{}, err
 	}
 	lr := linereader.New(f, from, 0)
 
-	var turns []sourceTurn
+	var turns []watch.Turn
 	var (
 		inTurn       bool
 		id           string
@@ -116,8 +118,8 @@ func parseCopilotCLITurns(f *os.File, from int64, carry json.RawMessage, session
 			m = "copilot-cli"
 		}
 		summary := answer
-		summary = clipUTF8(summary, 100)
-		entry := LogEntry{
+		summary = watch.ClipUTF8(summary, 100)
+		entry := model.LogEntry{
 			Timestamp: ts,
 			Category:  "AutoLog",
 			Question:  question,
@@ -133,12 +135,12 @@ func parseCopilotCLITurns(f *os.File, from int64, carry json.RawMessage, session
 		if outputTokens > 0 {
 			entry.TokensOut = outputTokens
 		} else {
-			entry.TokensIn = estimateTokens(question)
-			entry.TokensOut = estimateTokens(summary)
+			entry.TokensIn = est(question)
+			entry.TokensOut = est(summary)
 			entry.IsEstimated = true
 		}
 		counted := question != "" && answer != ""
-		turns = append(turns, sourceTurn{
+		turns = append(turns, watch.Turn{
 			ID:     id,
 			Start:  start,
 			Done:   finished || superseded,
@@ -208,24 +210,25 @@ func parseCopilotCLITurns(f *os.File, from int64, carry json.RawMessage, session
 		}
 	}
 	closeTurn(false)
-	return parsed{Turns: turns, End: lr.Offset(), Carry: snapshot()}, lr.Err()
+	return watch.Parsed{Turns: turns, End: lr.Offset(), Carry: snapshot()}, lr.Err()
 }
 
-func copilotCLISource() appendSource {
+// Source returns the watch.Source for copilotcli session files.
+func Source(env watch.Env) watch.Source {
 	legacyDir := paths.WatcherStateDir(copilotCLILegacyStateName)
-	return appendSource{
+	return watch.Source{
 		Tool:      "copilot-cli",
 		IdleAfter: copilotCLIIdleAfter,
-		Parse: func(f *os.File, from int64, carry json.RawMessage) (parsed, error) {
-			return parseCopilotCLITurns(f, from, carry, copilotCLISessionID(f.Name()))
+		Parse: func(f *os.File, from int64, carry json.RawMessage) (watch.Parsed, error) {
+			return parseCopilotCLITurns(f, from, carry, copilotCLISessionID(f.Name()), env.EstimateTokens)
 		},
 		LegacyCount: func(path string) (int, bool) {
-			return readLoggedCount(filepath.Join(legacyDir, copilotCLISessionID(path)+".logged"))
+			return watch.ReadLoggedCount(filepath.Join(legacyDir, copilotCLISessionID(path)+".logged"))
 		},
 		SaveLegacyCount: func(path string, n int) {
-			saveLoggedCount(legacyDir, copilotCLISessionID(path), n)
+			watch.SaveLoggedCount(legacyDir, copilotCLISessionID(path), n)
 		},
-		Log: logAutoTurn("Copilot CLI"),
+		Log: env.LogTurn("Copilot CLI"),
 	}
 }
 
@@ -234,19 +237,21 @@ func copilotCLISessionFiles(home string) []string {
 	return matches
 }
 
-// primeCopilotCLI marks existing Copilot CLI history as handled. Sessions
+// Prime marks existing Copilot CLI history as handled. Sessions
 // touched in the last two minutes are left to the watcher.
-func primeCopilotCLI(home string, all bool) {
-	src := copilotCLISource()
+func Prime(env watch.Env, home string, all bool) {
+	src := Source(env)
 	for _, f := range copilotCLISessionFiles(home) {
 		if info, err := os.Stat(f); err == nil && time.Since(info.ModTime()) < src.IdleAfter {
 			continue
 		}
-		src.primeHistory(f, all)
+		src.PrimeHistory(f, all)
 	}
 }
 
-func watchCopilotCLI() {
+// Watch follows copilotcli session files until the process ends; it returns at
+// once when another watcher holds the lock.
+func Watch(env watch.Env) {
 	lockPath := filepath.Join(paths.AppDir(), "copilot_cli_watcher.lock")
 	fileLock := flock.New(lockPath)
 	locked, err := fileLock.TryLock()
@@ -257,10 +262,10 @@ func watchCopilotCLI() {
 
 	fmt.Println("🔍 Starting Copilot CLI Watcher...")
 	homeDir, _ := os.UserHomeDir()
-	src := copilotCLISource()
+	src := Source(env)
 	for {
 		for _, f := range copilotCLISessionFiles(homeDir) {
-			src.process(f)
+			src.Process(f)
 		}
 		time.Sleep(5 * time.Second)
 	}
