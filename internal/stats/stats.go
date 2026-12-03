@@ -46,10 +46,41 @@ func ByModel(cfg model.Config, logs []model.LogEntry) []ModelRow {
 
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].Logs == rows[j].Logs {
-			return strings.ToLower(rows[i].Model) < strings.ToLower(rows[j].Model)
+			return NameLess(rows[i].Model, rows[j].Model)
 		}
 		return rows[i].Logs > rows[j].Logs
 	})
 
+	return rows
+}
+
+// Count is how many times one name occurs.
+type Count struct {
+	Name  string
+	Count int
+}
+
+// NameLess orders names case-insensitively, then exactly, so names that
+// differ only in case still have a fixed order.
+func NameLess(a, b string) bool {
+	if la, lb := strings.ToLower(a), strings.ToLower(b); la != lb {
+		return la < lb
+	}
+	return a < b
+}
+
+// SortCounts lists counts highest first, equal counts by NameLess, so the
+// order never depends on map iteration.
+func SortCounts(counts map[string]int) []Count {
+	rows := make([]Count, 0, len(counts))
+	for name, n := range counts {
+		rows = append(rows, Count{name, n})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Count != rows[j].Count {
+			return rows[i].Count > rows[j].Count
+		}
+		return NameLess(rows[i].Name, rows[j].Name)
+	})
 	return rows
 }

@@ -248,22 +248,14 @@ Estimated Cost: [green]%s %.4f[white]`, title, len(filteredLogs), tIn+tOut, tIn,
 		snapshotView.SetBorder(true).SetTitle(" Summary ")
 
 		// Top models
-		type kv struct {
-			k string
-			v int
-		}
-		var sorted []kv
-		for k, v := range models {
-			sorted = append(sorted, kv{k, v})
-		}
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i].v > sorted[j].v })
+		sorted := stats.SortCounts(models)
 
 		modelsText := ""
 		for i, item := range sorted {
 			if i >= 5 {
 				break
 			}
-			modelsText += fmt.Sprintf("[blue]%d.[white] %-20s : [green]%d[white] logs\n", i+1, item.k, item.v)
+			modelsText += fmt.Sprintf("[blue]%d.[white] %-20s : [green]%d[white] logs\n", i+1, item.Name, item.Count)
 		}
 
 		modelsView := tview.NewTextView().SetDynamicColors(true).SetText(modelsText)
@@ -1233,20 +1225,20 @@ func (d *dashboard) createProjectsTab() (tview.Primitive, func()) {
 				cost  float64
 				last  string
 			}
-			stats := make(map[string]*projStats)
+			byProject := make(map[string]*projStats)
 
 			for _, l := range logs {
 				proj := filepath.Base(l.Workspace)
 				if proj == "." || proj == "/" {
 					proj = "Unknown"
 				}
-				if stats[proj] == nil {
-					stats[proj] = &projStats{}
+				if byProject[proj] == nil {
+					byProject[proj] = &projStats{}
 				}
-				stats[proj].count++
-				stats[proj].cost += l.Cost
-				if l.Timestamp > stats[proj].last {
-					stats[proj].last = l.Timestamp
+				byProject[proj].count++
+				byProject[proj].cost += l.Cost
+				if l.Timestamp > byProject[proj].last {
+					byProject[proj].last = l.Timestamp
 				}
 			}
 
@@ -1255,11 +1247,14 @@ func (d *dashboard) createProjectsTab() (tview.Primitive, func()) {
 				Value *projStats
 			}
 			var ss []kv
-			for k, v := range stats {
+			for k, v := range byProject {
 				ss = append(ss, kv{k, v})
 			}
 			sort.Slice(ss, func(i, j int) bool {
-				return ss[i].Value.count > ss[j].Value.count
+				if ss[i].Value.count != ss[j].Value.count {
+					return ss[i].Value.count > ss[j].Value.count
+				}
+				return stats.NameLess(ss[i].Key, ss[j].Key)
 			})
 
 			for row, kv := range ss {
@@ -1280,7 +1275,7 @@ func (d *dashboard) createProjectsTab() (tview.Primitive, func()) {
 				tokens int
 				cost   float64
 			}
-			stats := make(map[string]*fileStats)
+			byFile := make(map[string]*fileStats)
 
 			for _, l := range logs {
 				proj := filepath.Base(l.Workspace)
@@ -1289,13 +1284,13 @@ func (d *dashboard) createProjectsTab() (tview.Primitive, func()) {
 				}
 				if proj == currentProject {
 					for _, f := range l.Files {
-						if stats[f] == nil {
-							stats[f] = &fileStats{}
+						if byFile[f] == nil {
+							byFile[f] = &fileStats{}
 						}
-						stats[f].count++
-						stats[f].tokens += l.TokensIn + l.TokensOut
+						byFile[f].count++
+						byFile[f].tokens += l.TokensIn + l.TokensOut
 						// Rough estimate of file cost (divide log cost equally by files changed)
-						stats[f].cost += l.Cost / float64(len(l.Files))
+						byFile[f].cost += l.Cost / float64(len(l.Files))
 					}
 				}
 			}
@@ -1305,11 +1300,14 @@ func (d *dashboard) createProjectsTab() (tview.Primitive, func()) {
 				Value *fileStats
 			}
 			var ss []kv
-			for k, v := range stats {
+			for k, v := range byFile {
 				ss = append(ss, kv{k, v})
 			}
 			sort.Slice(ss, func(i, j int) bool {
-				return ss[i].Value.cost > ss[j].Value.cost
+				if ss[i].Value.cost != ss[j].Value.cost {
+					return ss[i].Value.cost > ss[j].Value.cost
+				}
+				return stats.NameLess(ss[i].Key, ss[j].Key)
 			})
 
 			for row, kv := range ss {
@@ -1344,20 +1342,12 @@ func (d *dashboard) createTagsTab() (tview.Primitive, func()) {
 			return
 		}
 
-		type kv struct {
-			k string
-			v int
-		}
-		var sorted []kv
-		for k, v := range tagCounts {
-			sorted = append(sorted, kv{k, v})
-		}
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i].v > sorted[j].v })
+		sorted := stats.SortCounts(tagCounts)
 
 		maxVal := 0
 		for _, item := range sorted {
-			if item.v > maxVal {
-				maxVal = item.v
+			if item.Count > maxVal {
+				maxVal = item.Count
 			}
 		}
 
@@ -1366,12 +1356,12 @@ func (d *dashboard) createTagsTab() (tview.Primitive, func()) {
 			if i > 20 {
 				break // Only show top 20
 			}
-			barLen := int(float64(item.v) / float64(maxVal) * 40.0)
+			barLen := int(float64(item.Count) / float64(maxVal) * 40.0)
 			bar := strings.Repeat("█", maxVal)
 			if barLen < len(bar) {
 				bar = strings.Repeat("█", barLen)
 			}
-			fmt.Fprintf(chartView, " %-15s | [cyan]%s[white] (%d)\n", item.k, bar, item.v)
+			fmt.Fprintf(chartView, " %-15s | [cyan]%s[white] (%d)\n", item.Name, bar, item.Count)
 		}
 	}
 	updateFunc()

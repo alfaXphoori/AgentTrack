@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -9,14 +8,6 @@ import (
 
 	"github.com/alfaXphoori/AgentTrack/internal/model"
 )
-
-func TestSortCountsBreaksTiesByName(t *testing.T) {
-	got := sortCounts(map[string]int{"b": 2, "Perf": 1, "auto": 1, "Bugfix": 3, "ops": 1, "a": 2, "Ops": 1})
-	want := []countRow{{"Bugfix", 3}, {"a", 2}, {"b", 2}, {"auto", 1}, {"Ops", 1}, {"ops", 1}, {"Perf", 1}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("sortCounts = %v, want %v", got, want)
-	}
-}
 
 // Equal counts used to print in map order, so `atrack summary` could list the
 // same categories, models and tags differently on every run.
@@ -51,6 +42,37 @@ func TestSummaryOrderIsStable(t *testing.T) {
 	for range 20 {
 		if again := ansi.ReplaceAllString(captureOutput(t, func() { showSummary("today") }), ""); again != first {
 			t.Fatalf("summary changed between runs:\n%s\n---\n%s", first, again)
+		}
+	}
+}
+
+// `atrack tags` sorted only by count, so tied tags came out in map order.
+func TestTagListOrderIsStable(t *testing.T) {
+	isolateHome(t)
+	loadConfig()
+	now := time.Now()
+	ts := now.Format("2006-01-02 15:04:05")
+	saveLogsToFile(getLogPath(now), []model.LogEntry{
+		{Timestamp: ts, Category: "Dev", Message: "1", Tags: []string{"perf", "Ops", "top"}},
+		{Timestamp: ts, Category: "Dev", Message: "2", Tags: []string{"ops", "Auto", "top"}},
+		{Timestamp: ts, Category: "Dev", Message: "3", Tags: []string{"bug", "auto", "Docs"}},
+	})
+
+	ansi := regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	first := ansi.ReplaceAllString(captureOutput(t, showTagList), "")
+	var got []string
+	for _, line := range strings.Split(first, "\n") {
+		if name, _, ok := strings.Cut(line, " | "); ok {
+			got = append(got, strings.TrimSpace(name))
+		}
+	}
+	want := []string{"Tag", "top", "Auto", "auto", "bug", "Docs", "Ops", "ops", "perf"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("tag order = %v, want %v\n%s", got, want, first)
+	}
+	for range 20 {
+		if again := ansi.ReplaceAllString(captureOutput(t, showTagList), ""); again != first {
+			t.Fatalf("tags changed between runs:\n%s\n---\n%s", first, again)
 		}
 	}
 }
