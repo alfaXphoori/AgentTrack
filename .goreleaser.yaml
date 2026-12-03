@@ -63,7 +63,7 @@ checksum:
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
-brews:
+homebrew_casks:
   - name: atrack
     repository:
       owner: alfaXphoori
@@ -71,14 +71,24 @@ brews:
     homepage: "https://github.com/alfaXphoori/AgentTrack"
     description: "Terminal CLI tool for tracking AI agent interactions"
     license: "Apache-2.0"
-    directory: Formula
-    install: |
-      bin.install "atrack"
-      bin.install "scripts/gemiatrack.sh" => "gemiatrack"
-      bin.install "scripts/gemini-cli-atrack.sh" => "gemini-cli-atrack"
-      system bin/"atrack", "autostart", "install"
-    test: |
-      system "#{bin}/atrack", "--version"
+    binaries:
+      - atrack
+    custom_block: |
+      binary "scripts/gemiatrack.sh", target: "gemiatrack"
+      binary "scripts/gemini-cli-atrack.sh", target: "gemini-cli-atrack"
+    # The binaries are not signed or notarized.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/atrack"]
+          end
+    # Homebrew runs install steps with a temporary HOME, so the service
+    # must be installed by the user (the old formula's `system ... autostart
+    # install` wrote into that temporary HOME and never took effect).
+    caveats: |
+      To start the background watchers (and the Copilot shell hooks), run:
+        atrack autostart install
 
 scoops:
   - name: atrack
