@@ -178,6 +178,31 @@ func parseDateFilters(args []string) (model.DateFilter, []string, error) {
 	return filter, remaining, nil
 }
 
+type countRow struct {
+	k string
+	v int
+}
+
+// sortCounts orders counts by count, highest first, and equal counts by
+// name (case-insensitive, then exact) so the output never depends on map
+// iteration order.
+func sortCounts(counts map[string]int) []countRow {
+	rows := make([]countRow, 0, len(counts))
+	for k, v := range counts {
+		rows = append(rows, countRow{k, v})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].v != rows[j].v {
+			return rows[i].v > rows[j].v
+		}
+		if li, lj := strings.ToLower(rows[i].k), strings.ToLower(rows[j].k); li != lj {
+			return li < lj
+		}
+		return rows[i].k < rows[j].k
+	})
+	return rows
+}
+
 func renderUsageSummary(itemLabel string, counts map[string]int) {
 	type summaryRow struct {
 		Name  string
@@ -1891,15 +1916,7 @@ func showSummary(period string) {
 	if len(models) > 0 {
 		fmt.Println()
 		fmt.Printf("%sModels used:%s\n", ColorCyan, ColorReset)
-		type kv struct {
-			k string
-			v int
-		}
-		var sorted []kv
-		for k, v := range models {
-			sorted = append(sorted, kv{k, v})
-		}
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i].v > sorted[j].v })
+		sorted := sortCounts(models)
 		for _, item := range sorted {
 			fmt.Printf("  %-30s %s%d logs%s\n", item.k, ColorGreen, item.v, ColorReset)
 		}
@@ -1908,15 +1925,7 @@ func showSummary(period string) {
 	if len(categories) > 0 {
 		fmt.Println()
 		fmt.Printf("%sCategories:%s\n", ColorCyan, ColorReset)
-		type kv struct {
-			k string
-			v int
-		}
-		var sorted []kv
-		for k, v := range categories {
-			sorted = append(sorted, kv{k, v})
-		}
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i].v > sorted[j].v })
+		sorted := sortCounts(categories)
 		for _, item := range sorted {
 			fmt.Printf("  %-20s %s%d%s\n", item.k, ColorGreen, item.v, ColorReset)
 		}
@@ -1925,15 +1934,7 @@ func showSummary(period string) {
 	if len(tagCounts) > 0 {
 		fmt.Println()
 		fmt.Printf("%sTags:%s\n", ColorCyan, ColorReset)
-		type kv struct {
-			k string
-			v int
-		}
-		var sorted []kv
-		for k, v := range tagCounts {
-			sorted = append(sorted, kv{k, v})
-		}
-		sort.Slice(sorted, func(i, j int) bool { return sorted[i].v > sorted[j].v })
+		sorted := sortCounts(tagCounts)
 		tags := []string{}
 		for _, item := range sorted {
 			tags = append(tags, fmt.Sprintf("%s(%d)", item.k, item.v))
