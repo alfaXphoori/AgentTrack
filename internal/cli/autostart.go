@@ -236,6 +236,8 @@ func uninstallAutoStartService() error {
 	}
 }
 
+// serviceExecutablePath is the atrack path saved in the OS service, the shell
+// hooks and the rules, so it must stay valid when atrack is upgraded.
 func serviceExecutablePath() (string, error) {
 	// 1. Prefer GOPATH/bin — the canonical location after `go install`.
 	// build.Default.GOPATH is $GOPATH or the default ~/go; it avoids running
@@ -249,13 +251,11 @@ func serviceExecutablePath() (string, error) {
 			return candidate, nil
 		}
 	}
-	// 2. Look on PATH (covers Homebrew, apt, and other system installs)
+	// 2. Look on PATH (covers Homebrew, apt, and other system installs).
+	// Symlinks are kept: Homebrew's bin/atrack points into a versioned
+	// directory that the next upgrade deletes, while the link itself stays.
 	if found, err := exec.LookPath("atrack"); err == nil {
-		resolved, err := filepath.EvalSymlinks(found)
-		if err == nil {
-			return resolved, nil
-		}
-		return found, nil
+		return filepath.Abs(found)
 	}
 	// 3. Last resort: the currently-running binary
 	return os.Executable()
