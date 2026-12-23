@@ -41,13 +41,14 @@ func runCmdWithPTY(cmd *exec.Cmd, out io.Writer) error {
 
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGWINCH)
+	resizeDone := make(chan struct{})
 	go func() {
+		defer close(resizeDone)
 		for range ch {
 			_ = pty.InheritSize(os.Stdin, ptmx) // resize errors are harmless
 		}
 	}()
 	ch <- syscall.SIGWINCH
-	defer func() { signal.Stop(ch); close(ch) }()
 
 	// Raw mode only makes sense when stdin is a terminal. The child is already
 	// running at this point, so a failure here must not abort the run.
@@ -61,8 +62,14 @@ func runCmdWithPTY(cmd *exec.Cmd, out io.Writer) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- cmd.Wait()
+		err := cmd.Wait()
+		// Finish any resize before closing the PTY: it uses the descriptors
+		// of both the PTY and stdin.
+		signal.Stop(ch)
+		close(ch)
+		<-resizeDone
 		_ = ptmx.Close() // Force io.Copy to unblock when process exits
+		errCh <- err
 	}()
 
 	_, _ = io.Copy(out, ptmx)
