@@ -18,6 +18,9 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 ---
 
 ## ✨ What's New in v0.17.3
+- **Background tracking survives upgrades:** `atrack autostart install` now saves the permanent `atrack` link instead of a versioned path that Homebrew deletes on upgrade. **If you installed with Homebrew and use the background service, run `atrack autostart install` once after upgrading.**
+- **Security: built with Go 1.26.12,** which fixes known vulnerabilities in Go's standard library. `atrack update` and `go install` build with your own Go, so keep that up to date too.
+- **`atrack run` shuts down cleanly:** it finishes resizing the terminal before closing it.
 - **Stable ordering:** entries with equal counts are listed by name (case-insensitive) instead of in a random order that changed on every run. This applies to `atrack summary` and `atrack tags`, and in the dashboard to Top Models, the tag chart and the projects and files tables. In the dashboard, a tie at the top-5 models or top-21 tags cut-off no longer changes which entries are shown.
 
 ## ✨ What's New in v0.17.2
