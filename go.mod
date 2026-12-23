@@ -2,6 +2,8 @@ module github.com/alfaXphoori/AgentTrack
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/creack/pty v1.1.24
 	github.com/gdamore/tcell/v2 v2.13.10
