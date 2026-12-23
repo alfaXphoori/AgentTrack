@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -28,8 +29,17 @@ func setupInitHome(t *testing.T) (home, claudeMarker string) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	writeJSON(t, filepath.Join(home, ".continue", "config.json"), map[string]interface{}{"models": []string{"x"}})
-	writeJSON(t, filepath.Join(home, ".config", "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings.json"), map[string]interface{}{"theme": "dark"})
+	writeJSON(t, clineSettingsPath(home), map[string]interface{}{"theme": "dark"})
 	return home, claudeMarker
+}
+
+// clineSettingsPath is where VS Code keeps Cline's settings on this OS.
+func clineSettingsPath(home string) string {
+	codeUser := filepath.Join(home, ".config", "Code", "User")
+	if runtime.GOOS == "darwin" {
+		codeUser = filepath.Join(home, "Library", "Application Support", "Code", "User")
+	}
+	return filepath.Join(codeUser, "globalStorage", "saoudrizwan.claude-dev", "settings.json")
 }
 
 func writeJSON(t *testing.T, path string, v interface{}) {
@@ -86,7 +96,7 @@ func TestInitSkipsWatcherToolsAndRetiredConfigs(t *testing.T) {
 	if _, ok := readJSON(t, filepath.Join(home, ".continue", "config.json"))["systemMessage"]; !ok {
 		t.Error("Continue systemMessage not injected")
 	}
-	clinePath := filepath.Join(home, ".config", "Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings.json")
+	clinePath := clineSettingsPath(home)
 	cline := readJSON(t, clinePath)
 	if cline["customInstructions"] == nil || cline["theme"] != "dark" {
 		t.Errorf("Cline settings = %v", cline)
