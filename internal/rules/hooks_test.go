@@ -175,3 +175,79 @@ func TestInstallAndRemoveHooks(t *testing.T) {
 		t.Fatalf("after remove:\n%s", data)
 	}
 }
+
+// Older versions wrote the block without a final newline, so a line appended
+// later (by install.sh or another tool) is glued to the end marker. Updating
+// or removing the block must never delete the user's own lines.
+func TestHookUpdatesKeepUserLines(t *testing.T) {
+	requireUnix(t)
+	const start, end = "# >>> AgentTrack Shell Hooks >>>", "# <<< AgentTrack Shell Hooks <<<"
+	const oldBlock = start + "\ncopilot() {\n  \"/old/atrack\" run \"copilot $*\" \"copilot-cli\"\n}\n" + end
+
+	install := func() { InstallHooks("/new/atrack") }
+	refresh := func() { RefreshHooks("/new/atrack") }
+
+	for _, tc := range []struct {
+		name    string
+		profile string
+		keep    []string // must survive, each on a line of its own
+	}{
+		{"line glued to end marker",
+			"export A=1\n\n" + oldBlock + "export B=2\n\nexport C=3\n",
+			[]string{"export A=1", "export B=2", "export C=3"}},
+		// What v0.17.3's InstallHooks leaves behind before RefreshHooks runs.
+		{"glued line, then a second block",
+			"export A=1\n\n" + oldBlock + "export B=2\n\nexport C=3\n\n" + HookBlock("/new/atrack") + "\n",
+			[]string{"export A=1", "export B=2", "export C=3"}},
+		{"start marker without an end",
+			start + "\nexport A=1\n" + oldBlock + "\nexport B=2\n",
+			[]string{"export A=1", "export B=2"}},
+		{"block ends the file",
+			"export A=1\n" + oldBlock,
+			[]string{"export A=1"}},
+		{"Windows line ending",
+			"export A=1\n" + oldBlock + "\r\nexport B=2\n",
+			[]string{"export A=1", "export B=2"}},
+	} {
+		for _, op := range []struct {
+			name       string
+			run        func()
+			wantBlocks int
+		}{
+			{"install", install, 1},
+			{"refresh", refresh, 1},
+			{"install then refresh", func() { install(); refresh() }, 1},
+			{"remove", RemoveHooks, 0},
+		} {
+			t.Run(tc.name+"/"+op.name, func(t *testing.T) {
+				zshrc := filepath.Join(isolateHome(t), ".zshrc")
+				if err := os.WriteFile(zshrc, []byte(tc.profile), 0644); err != nil {
+					t.Fatal(err)
+				}
+				captureOutput(t, op.run)
+				data, _ := os.ReadFile(zshrc)
+				got := string(data)
+
+				for _, line := range tc.keep {
+					if !strings.Contains("\n"+got, "\n"+line+"\n") {
+						t.Errorf("lost %q", line)
+					}
+				}
+				if n := strings.Count(got, end); n != op.wantBlocks {
+					t.Errorf("%d hook blocks, want %d", n, op.wantBlocks)
+				}
+				if strings.Contains(got, "/old/atrack") {
+					t.Error("old hook still present")
+				}
+
+				captureOutput(t, op.run)
+				if again, _ := os.ReadFile(zshrc); string(again) != got {
+					t.Errorf("not idempotent, second run gave:\n%s", again)
+				}
+				if t.Failed() {
+					t.Logf("profile after %s:\n%s", op.name, got)
+				}
+			})
+		}
+	}
+}
