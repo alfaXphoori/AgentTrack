@@ -76,7 +76,13 @@ brews:
       bin.install "atrack"
       bin.install "scripts/gemiatrack.sh" => "gemiatrack"
       bin.install "scripts/gemini-cli-atrack.sh" => "gemini-cli-atrack"
-      system bin/"atrack", "autostart", "install"
+    # Homebrew runs install steps in a sandbox with a temporary HOME. Running
+    # `autostart install` there stops the user's running watcher but cannot
+    # start the new one, so the user must run it after installing.
+    caveats: |
+      After installing or upgrading, start (or restart) the background watchers
+      and update the Copilot shell hooks with:
+        atrack autostart install
     test: |
       system "#{bin}/atrack", "--version"
 
