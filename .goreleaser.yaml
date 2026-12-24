@@ -83,11 +83,12 @@ homebrew_casks:
           on_macos do
             run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/atrack"]
           end
-    # Homebrew runs install steps with a temporary HOME, so the service
-    # must be installed by the user (the old formula's `system ... autostart
-    # install` wrote into that temporary HOME and never took effect).
+    # Homebrew runs install steps in a sandbox with a temporary HOME. Running
+    # `autostart install` there stops the user's running watcher but cannot
+    # start the new one, so the user must run it after installing.
     caveats: |
-      To start the background watchers (and the Copilot shell hooks), run:
+      After installing or upgrading, start (or restart) the background watchers
+      and update the Copilot shell hooks with:
         atrack autostart install
 
 scoops:

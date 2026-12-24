@@ -3,7 +3,7 @@
 
 ### ⚡ AI Activity Tracker for the Terminal
 
-[![Version](https://img.shields.io/badge/version-0.17.2-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
+[![Version](https://img.shields.io/badge/version-0.17.4-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=for-the-badge)](#-installation)
@@ -16,6 +16,16 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 </div>
 
 ---
+
+## ✨ What's New in v0.17.4
+- **Your shell profile lines are kept:** in earlier versions, installing or updating the Copilot shell hooks could delete your own lines after the AgentTrack block in `.zshrc`, `.bashrc`, `.bash_profile` or `.profile`. Now only the block itself changes. **Deleted lines can't be restored automatically, so if a command or setting has gone missing, check those files.**
+- **Homebrew no longer stops background tracking:** installing or upgrading with Homebrew could stop the background watchers without restarting them. The formula now leaves them alone. **After installing or upgrading with Homebrew, run `atrack autostart install`** to start the watchers on the new version.
+
+## ✨ What's New in v0.17.3
+- **Background tracking survives upgrades:** `atrack autostart install` now saves the permanent `atrack` link instead of a versioned path that Homebrew deletes on upgrade. **If you installed with Homebrew and use the background service, run `atrack autostart install` once after upgrading.**
+- **Security: built with Go 1.26.12,** which fixes known vulnerabilities in Go's standard library. `atrack update` and `go install` build with your own Go, so keep that up to date too.
+- **`atrack run` shuts down cleanly:** it finishes resizing the terminal before closing it.
+- **Stable ordering:** entries with equal counts are listed by name (case-insensitive) instead of in a random order that changed on every run. This applies to `atrack summary` and `atrack tags`, and in the dashboard to Top Models, the tag chart and the projects and files tables. In the dashboard, a tie at the top-5 models or top-21 tags cut-off no longer changes which entries are shown.
 
 ## ✨ What's New in v0.17.2
 - **Security: no shell injection through prompts.** The Copilot shell hooks pass your arguments straight to `atrack run -- copilot "$@"`; prompt text such as `$(...)` or backticks is never executed. The logging rule written by `atrack init` single-quotes its arguments.

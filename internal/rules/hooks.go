@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 )
@@ -14,7 +13,48 @@ import (
 // Shell hooks
 // ---------------------------------------------------------------------------
 
-var hookBlockRe = regexp.MustCompile("(?s)\n*# >>> AgentTrack Shell Hooks >>>.*?# <<< AgentTrack Shell Hooks <<<(\n|$)")
+const (
+	hookStart = "# >>> AgentTrack Shell Hooks >>>"
+	hookEnd   = "# <<< AgentTrack Shell Hooks <<<"
+)
+
+// replaceHookBlocks replaces the first AgentTrack block in content with
+// replacement and drops any further ones, reporting whether it found a block.
+// Everything outside the blocks is the user's and is kept:
+//   - Older versions wrote the block without a final newline, so a line
+//     appended later can be glued to the end marker. It gets its own line.
+//   - A block starts at the last start marker before its end marker, so a
+//     damaged block without an end marker never swallows the lines after it.
+//
+// The blank lines before a block and the line break after it belong to the
+// block; replacement must supply its own.
+func replaceHookBlocks(content, replacement string) (string, bool) {
+	var b strings.Builder
+	found := false
+	for {
+		end := strings.Index(content, hookEnd)
+		if end < 0 {
+			break
+		}
+		rest := content[end+len(hookEnd):]
+		start := strings.LastIndex(content[:end], hookStart)
+		if start < 0 { // end marker without a block: not ours to remove
+			b.WriteString(content[:len(content)-len(rest)])
+			content = rest
+			continue
+		}
+		b.WriteString(strings.TrimRight(content[:start], "\n"))
+		if found {
+			b.WriteString("\n")
+		} else {
+			b.WriteString(replacement)
+		}
+		found = true
+		content = strings.TrimPrefix(strings.TrimPrefix(rest, "\r"), "\n")
+	}
+	b.WriteString(content)
+	return b.String(), found
+}
 
 // HookBlock returns the rc-file block that routes Copilot CLI through
 // `atrack run`. Arguments are forwarded as "$@" after "--", so the prompt text
@@ -64,11 +104,8 @@ func RefreshHooks(executable string) {
 			continue
 		}
 		content := string(data)
-		if !hookBlockRe.MatchString(content) {
-			continue
-		}
-		updated := hookBlockRe.ReplaceAllLiteralString(content, "\n"+block+"\n")
-		if updated != content {
+		updated, found := replaceHookBlocks(content, "\n"+block+"\n")
+		if found && updated != content {
 			if err := os.WriteFile(profile, []byte(updated), 0644); err == nil {
 				fmt.Printf("✅ Refreshed AgentTrack hooks in %s\n", profile)
 			}
@@ -96,12 +133,9 @@ func InstallHooks(executable string) {
 		data, _ := os.ReadFile(profile)
 		content := string(data)
 
-		// Replace an existing AgentTrack block if any. The regex consumes the
-		// newline after the block, so put one back to keep the next line intact.
-		var updated string
-		if hookBlockRe.MatchString(content) {
-			updated = hookBlockRe.ReplaceAllLiteralString(content, "\n"+fullHookBlock+"\n")
-		} else {
+		// Replace an existing AgentTrack block if any, else append one.
+		updated, found := replaceHookBlocks(content, "\n"+fullHookBlock+"\n")
+		if !found {
 			updated = content + "\n" + fullHookBlock + "\n"
 		}
 
@@ -141,9 +175,6 @@ func RemoveHooks() {
 		}
 	}
 
-	// Regex to find and remove the AgentTrack hook block
-	re := regexp.MustCompile("(?s)\n*# >>> AgentTrack Shell Hooks >>>.*?# <<< AgentTrack Shell Hooks <<<(\n|$)")
-
 	for _, profile := range profiles {
 		data, err := os.ReadFile(profile)
 		if err != nil {
@@ -151,9 +182,9 @@ func RemoveHooks() {
 		}
 
 		content := string(data)
-		updated := re.ReplaceAllLiteralString(content, "\n")
+		updated, found := replaceHookBlocks(content, "\n")
 
-		if updated != content {
+		if found && updated != content {
 			if err := os.WriteFile(profile, []byte(updated), 0644); err != nil {
 				fmt.Printf("Warning: could not update %s: %v\n", profile, err)
 				continue

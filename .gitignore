@@ -14,3 +14,21 @@ error.log
 dist/
 scopus-publication/
 atrack_report_*.md
+
+# Logs and local test binaries
+*.log
+/atrack_test
+
+# Terminal usage captures (contain account details)
+/agy_usage_raw.bin
+/agy_usage_clean.txt
+
+# Python caches
+__pycache__/
+
+# Large or regenerable evaluation data
+/evaluation/.venv/
+/evaluation/SWE-bench_Lite/
+/evaluation/logs/
+/evaluation/results/
+/evaluation/workspace/
