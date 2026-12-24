@@ -3,7 +3,7 @@
 
 ### ⚡ AI Activity Tracker for the Terminal
 
-[![Version](https://img.shields.io/badge/version-0.17.3-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
+[![Version](https://img.shields.io/badge/version-0.17.4-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=for-the-badge)](#-installation)
@@ -16,6 +16,10 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 </div>
 
 ---
+
+## ✨ What's New in v0.17.4
+- **Your shell profile lines are kept:** in earlier versions, installing or updating the Copilot shell hooks could delete your own lines after the AgentTrack block in `.zshrc`, `.bashrc`, `.bash_profile` or `.profile`. Now only the block itself changes. **Deleted lines can't be restored automatically, so if a command or setting has gone missing, check those files.**
+- **Homebrew no longer stops background tracking:** installing or upgrading with Homebrew could stop the background watchers without restarting them. The formula now leaves them alone. **After installing or upgrading with Homebrew, run `atrack autostart install`** to start the watchers on the new version.
 
 ## ✨ What's New in v0.17.3
 - **Background tracking survives upgrades:** `atrack autostart install` now saves the permanent `atrack` link instead of a versioned path that Homebrew deletes on upgrade. **If you installed with Homebrew and use the background service, run `atrack autostart install` once after upgrading.**
