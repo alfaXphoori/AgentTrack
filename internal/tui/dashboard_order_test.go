@@ -36,9 +36,9 @@ func repeat(t *testing.T, what string, update func(), read func() []string, want
 }
 
 func TestDashboardTopModelsTieOrder(t *testing.T) {
-	// The overview starts in "Today" mode, which parses timestamps as UTC
-	// and compares with local midnight; the current UTC time is always in.
-	ts := time.Now().UTC().Format("2006-01-02 15:04:05")
+	// The overview starts in "Today" mode, in the configured time zone.
+	cfg := model.DefaultConfig()
+	ts := time.Now().In(cfg.Location()).Format("2006-01-02 15:04:05")
 	var logs []model.LogEntry
 	for _, m := range []string{"d", "c", "C", "b", "B", "a", "A", "z", "z"} {
 		logs = append(logs, model.LogEntry{Timestamp: ts, Model: m})
