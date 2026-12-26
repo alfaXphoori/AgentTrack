@@ -3,6 +3,7 @@ package gemini
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,8 @@ func TestGemitrack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gemitrack.sh not found: %v", err)
 	}
-	if info.Mode()&0111 == 0 {
+	// Windows has no executable bit.
+	if runtime.GOOS != "windows" && info.Mode()&0111 == 0 {
 		t.Fatalf("gemitrack.sh is not executable")
 	}
 

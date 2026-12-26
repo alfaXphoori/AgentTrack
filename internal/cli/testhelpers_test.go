@@ -12,7 +12,7 @@ import (
 
 // TestMain makes the whole package hermetic by default, so a test that forgets
 // isolateHome still cannot touch the real home or the network:
-//   - HOME / USERPROFILE / ATRACK_HOME point at a fresh temp dir
+//   - HOME / USERPROFILE / APPDATA / ATRACK_HOME point at a fresh temp dir
 //   - remote price lists are off (tests that need one serve a local URL)
 //   - the Antigravity hook capture points into the temp dir
 //
@@ -41,6 +41,7 @@ func runHermetic(m *testing.M) int {
 
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
+	os.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming")) // VS Code data on Windows
 	os.Setenv("ATRACK_HOME", filepath.Join(home, ".atrack"))
 	os.Setenv("ATRACK_OPENROUTER_MODELS_URL", "off")
 	os.Setenv("ATRACK_LITELLM_PRICES_URL", "off")
@@ -56,6 +57,7 @@ func isolateHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming")) // VS Code data on Windows
 	appHome := filepath.Join(home, ".atrack")
 	// getAppDir does not create an ATRACK_HOME override, only ~/.atrack.
 	if err := os.MkdirAll(appHome, 0755); err != nil {

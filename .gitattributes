@@ -1,0 +1,4 @@
+# Keep LF on every system. Git for Windows would otherwise check files out with
+# CRLF, which breaks the embedded token table (internal/tokens/assets) and the
+# shell scripts.
+* text=auto eol=lf
