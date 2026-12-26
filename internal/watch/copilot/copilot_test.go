@@ -200,10 +200,10 @@ func TestVSCodeCopilotTurnMetadata(t *testing.T) {
 }
 
 func TestFileURIPath(t *testing.T) {
-	if got := fileURIPath("file:///c%3A/Users/me/proj"); got != filepath.FromSlash("c:/Users/me/proj") {
+	if got := watch.FileURIPath("file:///c%3A/Users/me/proj"); got != filepath.FromSlash("c:/Users/me/proj") {
 		t.Fatalf("windows uri -> %q", got)
 	}
-	if fileURIPath("vscode-remote://ssh-remote+h/home/x") != "" {
+	if watch.FileURIPath("vscode-remote://ssh-remote+h/home/x") != "" {
 		t.Fatal("remote uri must not map to a local path")
 	}
 }

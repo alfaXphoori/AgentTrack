@@ -3,7 +3,6 @@ package copilot
 import (
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -280,21 +279,7 @@ func copilotWorkspace(sessionPath string) string {
 	if uri == "" {
 		uri = ws.Workspace
 	}
-	return fileURIPath(uri)
-}
-
-// fileURIPath converts a file:// URI to a local path ("" for other schemes).
-func fileURIPath(uri string) string {
-	u, err := url.Parse(uri)
-	if err != nil || u.Scheme != "file" {
-		return ""
-	}
-	p := u.Path
-	// file:///c:/Users/x -> c:/Users/x on Windows.
-	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
-		p = p[1:]
-	}
-	return filepath.FromSlash(p)
+	return watch.FileURIPath(uri)
 }
 
 // copilotSessionIDOf reads only the session ID, for the legacy state name.
