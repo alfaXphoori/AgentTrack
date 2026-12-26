@@ -191,20 +191,31 @@ atrack dashboard
 
 ## 📺 Dashboard
 
-Launch the dashboard with `atrack dashboard`. Switch tabs with keys `1`–`9` and `0`, or by clicking a tab in the tab bar (mouse is enabled). `/` jumps to Search and `q` quits. While you type in a field these keys are ordinary text; press `Esc` to leave the field, and `Tab` to go back into the page.
+Launch the dashboard with `atrack dashboard`. It needs a terminal of at least 80×24; from 110×32 the Overview shows every panel. The mouse works too.
 
-| Key | Tab | Description |
+| Key | Screen | Description |
 |:---:|:---|:---|
-| `1` | **Overview** | Daily / weekly / monthly snapshot + recent activity. |
-| `2` | **Logs** | Full log table with filter bar + live watch mode. |
-| `3` | **Stats** | ASCII bar chart showing usage by model. |
-| `4` | **Trends** | 30-day activity bar chart for quick insights. |
-| `5` | **Cost** | Cost summary + detailed per-model cost breakdown. |
-| `6` | **Search** | Full-text search with a detailed view panel. |
-| `7` | **Settings** | Configuration, export options, and log management. |
-| `8` | **Heatmap** | GitHub-style activity graph; toggle between invocations and tokens. |
-| `9` | **Projects** | Per-project usage with drill-down to per-file token cost. |
-| `0` | **Tags** | Bar chart of tag usage frequency. |
+| `1` | **Overview** | Cost, budget, tokens, models, projects, tags, latest logs and watchers at a glance. |
+| `2` | **Logs** | Every log, for all models or one. `Enter` shows the whole prompt and answer. |
+| `3` | **Search** | Finds text in prompts, answers, projects, models, tags and file names. |
+| `4` | **Stats** | Usage by model and by hour of the day. |
+| `5` | **Trends** | The last 30 days, and week against week. |
+| `6` | **Heatmap** | Activity over the last 20 weeks, streaks and busiest days. |
+| `7` | **Cost** | Cost by model and by day, and this month's budget. |
+| `8` | **Projects** | Usage per project. `Enter` shows the cost per file. |
+| `9` | **Tags** | Usage and cost per tag. |
+| `0` | **Settings** | Changes are saved at once. Also exports and clears logs. |
+
+| Key | What it does |
+|:---|:---|
+| `←` `→` | Move between panels on Overview; change the figure or model elsewhere |
+| `↑` `↓` `PgUp` `PgDn` | Move through a list |
+| `Enter` / `Esc` | Open / go back |
+| `t` `w` `m` `c` | Today, 7 days, 30 days, or a number of days you type |
+| `p` | Show one project only |
+| `/` | Search |
+| `?` | Keys of the current screen |
+| `q` | Quit |
 
 ---
 
