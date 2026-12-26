@@ -110,6 +110,7 @@ func isolateHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming")) // VS Code data on Windows
 	appHome := filepath.Join(home, ".atrack")
 	if err := os.MkdirAll(appHome, 0755); err != nil {
 		t.Fatal(err)

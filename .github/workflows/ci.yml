@@ -68,7 +68,7 @@ jobs:
           go-version: stable
 
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   test:
     name: Test (${{ matrix.os }}, Go ${{ matrix.go }})

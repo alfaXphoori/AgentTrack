@@ -29,6 +29,7 @@ func Main(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
+	os.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming")) // VS Code data on Windows
 	os.Setenv("ATRACK_HOME", filepath.Join(home, ".atrack"))
 	os.Setenv("ATRACK_OPENROUTER_MODELS_URL", "off")
 	os.Setenv("ATRACK_LITELLM_PRICES_URL", "off")
@@ -45,6 +46,7 @@ func IsolateHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming")) // VS Code data on Windows
 	appHome := filepath.Join(home, ".atrack")
 	if err := os.MkdirAll(appHome, 0755); err != nil {
 		t.Fatal(err)
