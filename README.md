@@ -3,7 +3,7 @@
 
 ### ⚡ AI Activity Tracker for the Terminal
 
-[![Version](https://img.shields.io/badge/version-0.18.0-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
+[![Version](https://img.shields.io/badge/version-0.18.1-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=for-the-badge)](#-installation)
@@ -16,6 +16,10 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 </div>
 
 ---
+
+## ✨ What's New in v0.18.1
+- **Gemini CLI and Antigravity logs now have a project:** they were all shown under "Unknown". New logs get the project folder and git branch. Logs already recorded are not changed.
+- **After upgrading with Homebrew, run `atrack autostart install`** so the background watchers use the new version.
 
 ## ✨ What's New in v0.18.0
 - **A new dashboard:** cost, budget, tokens, models, projects, tags, latest logs and watchers on one screen, and every other screen redrawn to match. Press `Enter` on a log to read the whole prompt and answer, `p` to show one project only, and `?` for the keys of the screen you are on.
