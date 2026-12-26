@@ -191,7 +191,7 @@ atrack dashboard
 
 ## 📺 Dashboard
 
-Launch the dashboard with `atrack dashboard`. Switch tabs with keys `1`–`9` and `0`, or by clicking a tab in the tab bar (mouse is enabled). `/` jumps to Search and `q` quits.
+Launch the dashboard with `atrack dashboard`. Switch tabs with keys `1`–`9` and `0`, or by clicking a tab in the tab bar (mouse is enabled). `/` jumps to Search and `q` quits. While you type in a field these keys are ordinary text; press `Esc` to leave the field, and `Tab` to go back into the page.
 
 | Key | Tab | Description |
 |:---:|:---|:---|

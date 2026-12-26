@@ -39,7 +39,14 @@ type dashboard struct {
 // Run shows the dashboard until the user quits.
 func Run(env Env) {
 	d := &dashboard{env: env, cfg: env.Config}
+	app, _ := d.newApp()
+	if err := app.Run(); err != nil {
+		panic(err)
+	}
+}
 
+// newApp builds the dashboard and returns it with its root layout.
+func (d *dashboard) newApp() (*tview.Application, tview.Primitive) {
 	// Set global tview styles to use terminal default colors (transparency)
 	tview.Styles.PrimitiveBackgroundColor = tcell.ColorDefault
 	tview.Styles.ContrastBackgroundColor = tcell.ColorDefault
@@ -105,6 +112,22 @@ func Run(env Env) {
 		}
 	}
 
+	// focusPage gives the shown tab the keyboard. A tab that opens on a text
+	// field would swallow the next number key, so the tab bar keeps the focus
+	// there; Search is for typing and does start in its field.
+	focusPage := func(tab string) {
+		app.SetFocus(infoPages)
+		if tab != "Search" && typing(app) {
+			app.SetFocus(tabBar)
+		}
+	}
+	// Tab or Enter moves from the tab bar into the page.
+	tabBar.SetDoneFunc(func(key tcell.Key) {
+		if key != tcell.KeyEscape {
+			app.SetFocus(infoPages)
+		}
+	})
+
 	activeTabName := "Overview"
 	updateTabBar("Overview")
 	tabBar.SetHighlightedFunc(func(added, removed, remaining []string) {
@@ -112,6 +135,7 @@ func Run(env Env) {
 			activeTabName = added[0]
 			infoPages.SwitchToPage(added[0])
 			updateTabBar(added[0])
+			focusPage(added[0])
 		}
 	})
 
@@ -151,24 +175,41 @@ func Run(env Env) {
 	// Footer
 	footer := tview.NewTextView().
 		SetDynamicColors(true).
-		SetText("[yellow]1-9,0[white] Tabs | [yellow]/[white] Search | [yellow]↑/↓[white] Navigate | [yellow]q[white] Quit")
+		SetText("[yellow]1-9,0[white] Tabs | [yellow]/[white] Search | [yellow]↑/↓[white] Navigate | [yellow]Tab[white] Next field | [yellow]Esc[white] Leave field | [yellow]q[white] Quit")
 
 	// Global key handler
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		// Letters and digits belong to the text field being edited; Esc leaves it.
+		if typing(app) {
+			if event.Key() == tcell.KeyEscape {
+				app.SetFocus(tabBar)
+				return nil
+			}
+			return event
+		}
 		if event.Key() == tcell.KeyRune {
 			switch event.Rune() {
 			case 'q':
 				app.Stop()
 				return nil
 			case '/':
-				tabBar.Highlight("Search")
+				if layout.HasFocus() { // not while a dialog is open
+					tabBar.Highlight("Search")
+					focusPage("Search")
+				}
 				return nil
 			case '1', '2', '3', '4', '5', '6', '7', '8', '9', '0':
 				idx := int(event.Rune()-'0') - 1
 				if idx < 0 {
 					idx = 9
 				}
-				tabBar.Highlight(tabs[idx])
+				if layout.HasFocus() {
+					tabBar.Highlight(tabs[idx])
+					focusPage(tabs[idx])
+				}
+				// Not passed on: the drop-down that just got the focus would
+				// take the digit as a search and open.
+				return nil
 			}
 		}
 		return event
@@ -180,9 +221,13 @@ func Run(env Env) {
 		AddItem(infoPages, 0, 1, true).
 		AddItem(footer, 1, 0, false)
 
-	if err := app.SetRoot(layout, true).EnableMouse(true).Run(); err != nil {
-		panic(err)
-	}
+	return app.SetRoot(layout, true).EnableMouse(true), layout
+}
+
+// typing reports whether a text field has the focus.
+func typing(app *tview.Application) bool {
+	_, ok := app.GetFocus().(*tview.InputField)
+	return ok
 }
 
 func (d *dashboard) createOverviewTab() (tview.Primitive, func()) {
@@ -198,7 +243,7 @@ func (d *dashboard) createOverviewTab() (tview.Primitive, func()) {
 		contentArea.Clear()
 		logs := d.env.Logs()
 
-		now := time.Now()
+		now := time.Now().In(d.cfg.Location())
 		var cutoff time.Time
 		title := ""
 
@@ -223,7 +268,7 @@ func (d *dashboard) createOverviewTab() (tview.Primitive, func()) {
 		models := make(map[string]int)
 
 		for _, l := range logs {
-			logTime, err := time.Parse("2006-01-02 15:04:05", l.Timestamp)
+			logTime, err := d.parseTimestamp(l.Timestamp)
 			if err == nil && !logTime.Before(cutoff) {
 				filteredLogs = append(filteredLogs, l)
 				tIn += l.TokensIn
