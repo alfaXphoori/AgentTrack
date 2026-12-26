@@ -63,7 +63,7 @@ checksum:
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
-brews:
+homebrew_casks:
   - name: atrack
     repository:
       owner: alfaXphoori
@@ -71,11 +71,18 @@ brews:
     homepage: "https://github.com/alfaXphoori/AgentTrack"
     description: "Terminal CLI tool for tracking AI agent interactions"
     license: "Apache-2.0"
-    directory: Formula
-    install: |
-      bin.install "atrack"
-      bin.install "scripts/gemiatrack.sh" => "gemiatrack"
-      bin.install "scripts/gemini-cli-atrack.sh" => "gemini-cli-atrack"
+    binaries:
+      - atrack
+    custom_block: |
+      binary "scripts/gemiatrack.sh", target: "gemiatrack"
+      binary "scripts/gemini-cli-atrack.sh", target: "gemini-cli-atrack"
+    # The binaries are not signed or notarized.
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/atrack"]
+          end
     # Homebrew runs install steps in a sandbox with a temporary HOME. Running
     # `autostart install` there stops the user's running watcher but cannot
     # start the new one, so the user must run it after installing.
@@ -83,8 +90,6 @@ brews:
       After installing or upgrading, start (or restart) the background watchers
       and update the Copilot shell hooks with:
         atrack autostart install
-    test: |
-      system "#{bin}/atrack", "--version"
 
 scoops:
   - name: atrack
