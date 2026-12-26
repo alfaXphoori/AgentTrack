@@ -297,6 +297,10 @@ func Source(env watch.Env) watch.Source {
 		},
 		Adjust: func(path string, batch []model.LogEntry, prior bool) {
 			attachAgyHookUsage(stateDir, path, batch, prior)
+			workspace := sessionWorkspace(path)
+			for i := range batch {
+				batch[i].Workspace = workspace
+			}
 		},
 		OnPrime: func(path string) {
 			markAgyHookBaseline(stateDir, geminiStateKey(path), agyBrainSessionID(path))
