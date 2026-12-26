@@ -3,7 +3,7 @@
 
 ### ⚡ AI Activity Tracker for the Terminal
 
-[![Version](https://img.shields.io/badge/version-0.17.4-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
+[![Version](https://img.shields.io/badge/version-0.18.0-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=for-the-badge)](#-installation)
@@ -16,6 +16,16 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 </div>
 
 ---
+
+## ✨ What's New in v0.18.0
+- **A new dashboard:** cost, budget, tokens, models, projects, tags, latest logs and watchers on one screen, and every other screen redrawn to match. Press `Enter` on a log to read the whole prompt and answer, `p` to show one project only, and `?` for the keys of the screen you are on.
+- **Number keys have a new order:** `1` Overview and `2` Logs stay. The rest are now `3` Search, `4` Stats, `5` Trends, `6` Heatmap, `7` Cost, `8` Projects, `9` Tags and `0` Settings.
+- **Settings are saved as soon as you change them:** there is no Save button any more.
+- **Search replaces the filters on Logs:** it covers prompts, answers, categories, models, tags, projects and file names. The Live switch is gone because every screen updates by itself.
+- **The dashboard needs a terminal of at least 80×24** and has dark colours only.
+- **"Today" is right in every time zone:** Overview read log times as UTC, so in Thailand it also counted logs from 17:00 the day before.
+- **Typing in a field no longer runs shortcuts:** a `q` in the search text used to close the dashboard.
+- **Projects show the same prices as the other screens,** so their totals can differ from earlier versions.
 
 ## ✨ What's New in v0.17.4
 - **Your shell profile lines are kept:** in earlier versions, installing or updating the Copilot shell hooks could delete your own lines after the AgentTrack block in `.zshrc`, `.bashrc`, `.bash_profile` or `.profile`. Now only the block itself changes. **Deleted lines can't be restored automatically, so if a command or setting has gone missing, check those files.**
