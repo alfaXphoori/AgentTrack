@@ -3,7 +3,7 @@
 
 ### ⚡ AI Activity Tracker for the Terminal
 
-[![Version](https://img.shields.io/badge/version-0.17.4-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
+[![Version](https://img.shields.io/badge/version-0.18.1-blue?style=for-the-badge)](https://github.com/alfaXphoori/AgentTrack/releases)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue?style=for-the-badge)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey?style=for-the-badge)](#-installation)
@@ -16,6 +16,20 @@ Token counts, costs, summaries, and a full TUI dashboard — all directly in you
 </div>
 
 ---
+
+## ✨ What's New in v0.18.1
+- **Gemini CLI and Antigravity logs now have a project:** they were all shown under "Unknown". New logs get the project folder and git branch. Logs already recorded are not changed.
+- **After upgrading with Homebrew, run `atrack autostart install`** so the background watchers use the new version.
+
+## ✨ What's New in v0.18.0
+- **A new dashboard:** cost, budget, tokens, models, projects, tags, latest logs and watchers on one screen, and every other screen redrawn to match. Press `Enter` on a log to read the whole prompt and answer, `p` to show one project only, and `?` for the keys of the screen you are on.
+- **Number keys have a new order:** `1` Overview and `2` Logs stay. The rest are now `3` Search, `4` Stats, `5` Trends, `6` Heatmap, `7` Cost, `8` Projects, `9` Tags and `0` Settings.
+- **Settings are saved as soon as you change them:** there is no Save button any more.
+- **Search replaces the filters on Logs:** it covers prompts, answers, categories, models, tags, projects and file names. The Live switch is gone because every screen updates by itself.
+- **The dashboard needs a terminal of at least 80×24** and has dark colours only.
+- **"Today" is right in every time zone:** Overview read log times as UTC, so in Thailand it also counted logs from 17:00 the day before.
+- **Typing in a field no longer runs shortcuts:** a `q` in the search text used to close the dashboard.
+- **Projects show the same prices as the other screens,** so their totals can differ from earlier versions.
 
 ## ✨ What's New in v0.17.4
 - **Your shell profile lines are kept:** in earlier versions, installing or updating the Copilot shell hooks could delete your own lines after the AgentTrack block in `.zshrc`, `.bashrc`, `.bash_profile` or `.profile`. Now only the block itself changes. **Deleted lines can't be restored automatically, so if a command or setting has gone missing, check those files.**
@@ -191,20 +205,31 @@ atrack dashboard
 
 ## 📺 Dashboard
 
-Launch the dashboard with `atrack dashboard`. Switch tabs with keys `1`–`9` and `0`, or by clicking a tab in the tab bar (mouse is enabled). `/` jumps to Search and `q` quits.
+Launch the dashboard with `atrack dashboard`. It needs a terminal of at least 80×24; from 110×32 the Overview shows every panel. The mouse works too.
 
-| Key | Tab | Description |
+| Key | Screen | Description |
 |:---:|:---|:---|
-| `1` | **Overview** | Daily / weekly / monthly snapshot + recent activity. |
-| `2` | **Logs** | Full log table with filter bar + live watch mode. |
-| `3` | **Stats** | ASCII bar chart showing usage by model. |
-| `4` | **Trends** | 30-day activity bar chart for quick insights. |
-| `5` | **Cost** | Cost summary + detailed per-model cost breakdown. |
-| `6` | **Search** | Full-text search with a detailed view panel. |
-| `7` | **Settings** | Configuration, export options, and log management. |
-| `8` | **Heatmap** | GitHub-style activity graph; toggle between invocations and tokens. |
-| `9` | **Projects** | Per-project usage with drill-down to per-file token cost. |
-| `0` | **Tags** | Bar chart of tag usage frequency. |
+| `1` | **Overview** | Cost, budget, tokens, models, projects, tags, latest logs and watchers at a glance. |
+| `2` | **Logs** | Every log, for all models or one. `Enter` shows the whole prompt and answer. |
+| `3` | **Search** | Finds text in prompts, answers, projects, models, tags and file names. |
+| `4` | **Stats** | Usage by model and by hour of the day. |
+| `5` | **Trends** | The last 30 days, and week against week. |
+| `6` | **Heatmap** | Activity over the last 20 weeks, streaks and busiest days. |
+| `7` | **Cost** | Cost by model and by day, and this month's budget. |
+| `8` | **Projects** | Usage per project. `Enter` shows the cost per file. |
+| `9` | **Tags** | Usage and cost per tag. |
+| `0` | **Settings** | Changes are saved at once. Also exports and clears logs. |
+
+| Key | What it does |
+|:---|:---|
+| `←` `→` | Move between panels on Overview; change the figure or model elsewhere |
+| `↑` `↓` `PgUp` `PgDn` | Move through a list |
+| `Enter` / `Esc` | Open / go back |
+| `t` `w` `m` `c` | Today, 7 days, 30 days, or a number of days you type |
+| `p` | Show one project only |
+| `/` | Search |
+| `?` | Keys of the current screen |
+| `q` | Quit |
 
 ---
 

@@ -15,6 +15,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
+	os.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming")) // VS Code data on Windows
 	os.Setenv("ATRACK_HOME", filepath.Join(home, ".atrack"))
 	code := m.Run()
 	os.RemoveAll(home)
